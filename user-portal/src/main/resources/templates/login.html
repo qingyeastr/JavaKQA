@@ -3,7 +3,7 @@
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>JavaKQA 前台登录</title>
+	<title>JavaKQA 用户门户 - 登录</title>
 	<link rel="stylesheet" th:href="@{/css/app.css(v='20260520c')}">
 </head>
 <body>
@@ -16,11 +16,11 @@
 			<div class="portal-auth-side">
 				<div>
 					<div class="brand-kicker">JavaKQA</div>
-					<h1 class="brand-title">前台体验入口</h1>
-					<p class="brand-subtitle">这里作为普通用户访问智能问答助手的入口，先把问答、检索、知识库、反馈和分析等核心页面原型完整搭起来。</p>
+					<h1 class="brand-title">用户门户</h1>
+					<p class="brand-subtitle">JavaKQA 用户门户，为普通用户提供智能问答、文档检索、知识库管理、对话管理、用户反馈与数据分析等编程技术文档问答服务。</p>
 				</div>
 				<div>
-					<div class="hint-box portal-hint-box">演示阶段支持任意用户名登录，密码统一为 123456。</div>
+					<div class="hint-box portal-hint-box">普通用户可使用任意用户名登录，初始密码统一为 123456。</div>
 					<div class="auth-preview-grid">
 						<article class="auth-preview-card">
 							<strong>智能问答</strong>
@@ -45,8 +45,8 @@
 			<div class="auth-form-pane">
 				<div class="auth-form-head">
 					<div class="brand-kicker">User Sign In</div>
-					<h2>登录前台</h2>
-					<p>先进入前台原型页，后续再逐步接入真实用户体系与接口能力。</p>
+					<h2>登录用户门户</h2>
+					<p>请输入您的用户名和密码登录用户门户，开始使用智能问答服务。</p>
 				</div>
 
 				<div class="error-message" th:if="${errorMessage}" th:text="${errorMessage}"></div>
@@ -54,18 +54,18 @@
 				<form th:action="@{/login}" th:object="${portalLoginForm}" method="post">
 					<div>
 						<label for="portalUsername">用户名</label>
-						<input id="portalUsername" type="text" th:field="*{username}" placeholder="例如 student01">
+						<input id="portalUsername" type="text" th:field="*{username}" placeholder="请输入用户名">
 						<div class="field-error" th:if="${#fields.hasErrors('username')}" th:errors="*{username}"></div>
 					</div>
 					<div>
 						<label for="portalPassword">密码</label>
-						<input id="portalPassword" type="password" th:field="*{password}" placeholder="请输入演示密码 123456">
+						<input id="portalPassword" type="password" th:field="*{password}" placeholder="请输入登录密码">
 						<div class="field-error" th:if="${#fields.hasErrors('password')}" th:errors="*{password}"></div>
 					</div>
-					<button class="primary-btn" type="submit">进入前台</button>
+					<button class="primary-btn" type="submit">登录门户</button>
 				</form>
 
-				<p class="auth-footnote">如果你要维护后台运行参数、管理员账号或日志，请使用右上角按钮切换到管理员登录页。</p>
+				<p class="auth-footnote">如需维护系统配置、管理员账号或操作日志，请使用右上角按钮切换至管理员登录页。</p>
 			</div>
 		</div>
 	</section>

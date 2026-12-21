@@ -35,8 +35,8 @@ class LoginFlowTests {
     void shouldRenderLoginPage() throws Exception {
         mockMvc.perform(get("/login"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("系统配置模块")))
-                .andExpect(content().string(containsString("前台体验入口")));
+                .andExpect(content().string(containsString("系统管理后台")))
+                .andExpect(content().string(containsString("用户门户")));
     }
 
     @Test

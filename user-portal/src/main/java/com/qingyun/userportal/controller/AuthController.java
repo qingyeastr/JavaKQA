@@ -46,7 +46,7 @@ public class AuthController {
         Optional<PortalUserSession> portalUser = portalAuthService.authenticate(
                 portalLoginForm.getUsername(), portalLoginForm.getPassword());
         if (portalUser.isEmpty()) {
-            model.addAttribute("errorMessage", "演示阶段密码固定为 123456，请重新输入后登录");
+            model.addAttribute("errorMessage", "登录失败，请检查用户名和密码后重新输入");
             return "login";
         }
 

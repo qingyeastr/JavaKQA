@@ -34,7 +34,7 @@ class PortalLoginFlowTests {
     void shouldRenderLoginPage() throws Exception {
         mockMvc.perform(get("/login"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("前台体验入口")))
+                .andExpect(content().string(containsString("用户门户")))
                 .andExpect(content().string(containsString("管理员登录")));
     }
 
