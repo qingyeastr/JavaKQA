@@ -1,7 +1,6 @@
 package com.qingyun.userportal;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -70,13 +69,6 @@ class AssistantProxyApiTests {
 
     @Test
     void shouldReturnChatResponseThroughProxy() throws Exception {
-        AssistantRuntimeConfigResponse runtimeConfig = new AssistantRuntimeConfigResponse(
-                new AssistantRuntimeConfigResponse.ModelConfig("gpt-4.1", "https://api.openai.com/v1", 30000,
-                        "text-embedding-3-large", 3072),
-                new AssistantRuntimeConfigResponse.RetrievalConfig(10, 8, 0.6, true, 10, 0.72, 4),
-                new AssistantRuntimeConfigResponse.PromptConfig("system", true, 6, 1200, true),
-                new AssistantRuntimeConfigResponse.SystemSwitchConfig(true, true, true, false));
-
         when(assistantGatewayService.chat(any(PortalUserSession.class), any()))
                 .thenReturn(new AssistantChatResponse(
                         "conversation-1",
@@ -86,7 +78,6 @@ class AssistantProxyApiTests {
                         "这是第一版占位答案。",
                         List.of(),
                         List.of("继续追问：AutoConfiguration.imports 是如何被加载的？"),
-                        runtimeConfig,
                         LocalDateTime.now()));
 
         mockMvc.perform(post("/api/assistant/chat")
@@ -101,7 +92,28 @@ class AssistantProxyApiTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conversationId").value("conversation-1"))
                 .andExpect(jsonPath("$.status").value("PENDING_IMPLEMENTATION"))
-                .andExpect(jsonPath("$.runtimeConfig.model.modelId").value("gpt-4.1"));
+                .andExpect(jsonPath("$.runtimeConfig").doesNotExist());
+    }
+
+    @Test
+    void shouldReturnRuntimeConfigThroughProxyWithoutApiKey() throws Exception {
+        AssistantRuntimeConfigResponse runtimeConfig = new AssistantRuntimeConfigResponse(
+                "remote",
+                new AssistantRuntimeConfigResponse.ModelConfig(
+                        "deepseek-flash", "https://api.deepseek.com", true, false, 1024, 0.3,
+                        "bge-m3", 1024, "http://localhost:11434/v1/embeddings"),
+                new AssistantRuntimeConfigResponse.RetrievalConfig(10, 8, 0.6, 0.75, 3, 0.78, 0.45),
+                new AssistantRuntimeConfigResponse.PromptConfig(
+                        "system", "grounded", "hybrid", "general", "refused", 6, 1200),
+                new AssistantRuntimeConfigResponse.SystemSwitchConfig(true, true, true));
+        when(assistantGatewayService.runtimeConfig(any(PortalUserSession.class))).thenReturn(runtimeConfig);
+
+        mockMvc.perform(get("/api/assistant/runtime-config").session(authenticatedSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("remote"))
+                .andExpect(jsonPath("$.model.modelId").value("deepseek-flash"))
+                .andExpect(jsonPath("$.model.apiKey").doesNotExist())
+                .andExpect(jsonPath("$.prompt.referenceEnabled").doesNotExist());
     }
 
     private MockHttpSession authenticatedSession() {

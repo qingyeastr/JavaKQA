@@ -6,7 +6,7 @@ JavaKQA 是一个面向 Java 后端技术生态的智能问答助手系统，项
 
 本系统聚焦 Spring Boot、Spring Framework、MyBatis、RocketMQ、Redis、MySQL 等常见后端技术，围绕“文档采集与切片、知识检索、智能问答、会话管理、反馈优化、数据分析、系统配置”七大模块完成整体设计与实现。
 
-当前仓库已完成 Spring Boot 多模块骨架搭建，其中后台管理与普通用户前台原型已可独立启动，知识库构建、检索链路与 RAG 问答能力将按 README 中的设计逐步落地。
+当前仓库已完成 Spring Boot 多模块骨架搭建，后台管理与普通用户前台原型可独立启动；配置单轨、问答持久化、知识库上传/切片和知识库管理页已可用，关键词召回已实现，检索链路与 RAG 问答能力将按 README 中的设计逐步落地。
 
 > **本轮范围基线（2026-12-21）**：本轮范围、必做、后补和明确不做以 [需求基线与待办清单](document/需求基线与待办清单.md) 及已接受 ADR 为准。最新详细设计包含后续增强，不能把未进入本轮验收的内容写成已完成。
 
@@ -155,23 +155,32 @@ JavaKQA 是一个面向 Java 后端技术生态的智能问答助手系统，项
 
 ## 当前仓库现状
 
+> 截至 2026-12-25：已按需求基线完成**配置单轨**和**问答侧 PostgreSQL 持久化**——26 项固定配置经内部令牌接口供 intelligent-qa 拉取（支持 remote / cached / local 回退）；会话、消息、引用已落库并经重启验证。真实检索、Embedding、DeepSeek 生成、四模式阈值门仍是下一步，聊天接口仍返回占位答案。
+>
+> 更完整的已完成项、验收证据与遗留项见 [2026-12-25 实施记录](document/实施记录/2026-12-25-配置单轨与问答持久化.md)。
+>
+> 2026-12-30 已补上**知识库上传与切片**：管理端 `/knowledge` 支持上传 `.md` / `.txt`、查看切片、重建索引、软删；intelligent-qa 提供 `/api/admin/kb/**` 并写入 `kb_document` / `kb_chunk` / `kb_ingest_task`。详见 [2026-12-30 实施记录](document/实施记录/2026-12-30-知识库上传与切片.md)。
+>
+> 2026-12-31 已完成**关键词召回**：`intelligent-qa` 的 `RetrievalService.searchByKeyword` 基于 `pg_trgm` 返回带 0–1 分数的候选片段；尚未接入聊天，聊天仍返回占位答案。详见 [2026-12-31 实施记录](document/实施记录/2026-12-31-关键词召回.md)。
+>
+> 当前整体进度、逐项对照和下一步见 [开发进度归档](document/开发进度归档.md)（2026-12-31）。
+
 当前仓库已具备以下基础：
 
 - 已重构为 Maven 多模块工程，包含 framework、system-config、user-portal、intelligent-qa 四个模块
 - framework 模块承载可复用的基础实体和登录会话常量
-- system-config 模块提供浏览器可访问的后台系统，包含登录、配置管理、管理员账号管理和操作日志页面
+- system-config 模块提供浏览器可访问的后台系统，包含登录、26 项固定配置管理、管理员账号管理、操作日志和知识库管理页面；提供带 `X-Internal-Token` 的 `/api/internal/assistant-runtime-config`
 - user-portal 模块提供普通用户前台原型，包含独立登录页和前台模块页面骨架（**将迁 Vue 3 + Vite**）
-- intelligent-qa 模块承载问答主链路，已提供会话、消息、问答与运行参数的接口骨架
-- system-config 模块已内置 PostgreSQL 连接配置与建表脚本，启动时会自动初始化核心表
+- intelligent-qa 模块承载问答主链路，已提供会话、消息、问答与运行参数的接口骨架；会话、消息、引用已通过 JDBC 落库，运行时配置从 system-config 拉取；知识库上传、解析切片与管理 API 已可用
+- system-config 模块已内置 PostgreSQL 连接配置与建表脚本；intelligent-qa 启动时也会幂等初始化问答域表结构（qa_* / kb_* / qa_feedback）
 
 当前仓库尚未完成以下内容：
 
 - **前台 Vue 3 + Vite 工程落地**（已决策，按 M1–M4 迁移，见用户前台模块开发文档第 8 节）
-- 管理端重构（仪表盘、账号生命周期、日志筛选分页、知识库/反馈/分析/对话四个业务页）
-- 文档采集与解析模块
-- 文档切片与知识库存储模块
+- 管理端：反馈、分析、对话三个业务页与仪表盘、账号生命周期、日志筛选分页
+- 首批 12–18 篇六类官方文档节选尚未导入（上传/解析/切片能力已完成）
 - 检索模块与向量检索能力
-- RAG 问答服务与模型接入
+- 真实 RAG 问答服务（DeepSeek 生成、四模式阈值门、引用解析、`qa_gate_log`）
 
 ## 当前模块结构
 
@@ -185,18 +194,21 @@ user-portal 模块当前默认配置位于 user-portal/src/main/resources/applic
 
 ## 启动方式
 
-当前阶段可分别启动后台与前台模块：
+当前阶段可分别启动三个模块。本地联调前，请给 system-config 与 intelligent-qa 设置同一个内部令牌（只放本机环境变量，不要提交到仓库）：
 
 ```bash
+export JAVAKQA_INTERNAL_TOKEN=<local-dev-token>
 ./mvnw -pl system-config -am spring-boot:run
+./mvnw -pl intelligent-qa -am spring-boot:run
 ./mvnw -pl user-portal -am spring-boot:run
 ```
 
 如果首次导入后本地还没有打过包，也可以直接执行：
 
 ```bash
-./mvnw -pl system-config,user-portal -am package
+./mvnw -pl system-config,intelligent-qa,user-portal -am package
 java -jar system-config/target/system-config-0.0.1-SNAPSHOT.jar
+java -jar intelligent-qa/target/intelligent-qa-0.0.1-SNAPSHOT.jar
 java -jar user-portal/target/user-portal-0.0.1-SNAPSHOT.jar
 ```
 
@@ -205,6 +217,7 @@ java -jar user-portal/target/user-portal-0.0.1-SNAPSHOT.jar
 ```text
 后台管理员入口：http://localhost:8080/login
 普通用户前台入口：http://localhost:8081/login
+问答服务：http://localhost:8082
 ```
 
 两个登录页右上角均保留跳转按钮，可在前台与后台之间切换。
@@ -216,6 +229,18 @@ java -jar user-portal/target/user-portal-0.0.1-SNAPSHOT.jar
 ```
 
 后续当前后端与前端模块完成后，可补充完整的联调、部署与演示说明。
+
+## 开发与协作规范
+
+仓库的开发流程与代码要求以以下文档为准：
+
+- [AGENTS.md](AGENTS.md)：项目事实、模块边界、产品约束与本地运行命令，是 AI coding agent 的入口。
+- [document/开发规范.md](document/开发规范.md)：协作流程、确认门、验证与完成标准、Git 与文档规则。
+- [document/代码规范.md](document/代码规范.md)：Java / Spring / SQL / 前端 / 测试 / 安全约定。
+- [document/规范参考来源.md](document/规范参考来源.md)：修订规范时参考的公开资料。
+- [document/specs/README.md](document/specs/README.md)：功能规格（SDD-lite）的规则、模板与索引。
+
+> 除非用户明确确认方案，否则不得改动文件；提交、推送、删除数据需要单独授权（详见《开发规范》§1）。
 
 ## 迭代建议
 

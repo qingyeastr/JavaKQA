@@ -1,9 +1,18 @@
 # AGENTS.md
 
 本文件是 JavaKQA 仓库的协作指南，面向后续参与开发的 AI coding agent 和人类开发者。
-它以仓库当前代码和 2026-11-17 的最新设计为依据；审阅基线为 `3f783d2`。
+它以仓库当前代码和 2026-12-30 的最新设计为依据；历史审阅基线为 `3f783d2`，现状以工作区代码与测试为准。
 
 开始修改前先区分两件事：**代码描述现在能做什么，设计文档描述准备做成什么**。不要把规划中的类、接口、表或页面当成已经存在。
+
+## 先读：协作规范
+
+- [`document/开发规范.md`](document/开发规范.md)：协作流程、**确认门**、验证与完成标准、Git / 文档 / 评审 / AI 安全规则。
+- [`document/代码规范.md`](document/代码规范.md)：Java / Spring / SQL / 前端 / 测试 / 依赖 / 安全约定。
+- [`document/规范参考来源.md`](document/规范参考来源.md)：本规范参考过的公开资料及借鉴点。
+- [`document/specs/README.md`](document/specs/README.md)：功能规格（SDD-lite）的规则、一页模板与索引；命中《开发规范》§2.1 的改动先写一页 spec 并等用户确认。
+
+**硬性要求：在用户于当前对话明确确认方案之前，只允许只读调查；不得修改任何文件，也不得运行有副作用的命令。** 用户提出任务只是允许你调查并给出方案，不等于批准改动。提交、推送、删除数据等不可逆操作始终需要单独确认。完整规则见《开发规范》§1。
 
 ## 项目定位
 
@@ -15,20 +24,23 @@ JavaKQA 是一个面向 Java 后端技术生态的**编程技术文档问答助�
 
 ## 当前实现基线
 
-父工程是 Maven 多模块项目，目标 Java 17（实际用 Java 21 验证通过），Spring Boot 4.0.6，现有测试全部通过（15 个）。请以实际代码和测试为准，不以旧 README 的功能描述为准。
+父工程是 Maven 多模块项目，目标 Java 17（实际用 Java 21 验证通过），Spring Boot 4.0.6，现有测试 47 个（`./mvnw test` 已通过，2026-12-31）。请以实际代码和测试为准，不以旧 README 的功能描述为准。
 
 | 模块 | 端口 | 当前职责与状态 |
 | --- | --- | --- |
 | `framework` | 无 | 只有公共的 `BaseEntity`、`LoginUser` 和登录 Session 常量，不要变成业务大杂烩。 |
-| `system-config` | 8080 | Thymeleaf 服务端渲染的管理端原型；PostgreSQL 支撑登录、22 项固定配置、管理员账号启停、操作日志。尚无仪表盘、日志筛选分页、账号生命周期和四个业务管理页。 |
+| `system-config` | 8080 | Thymeleaf 服务端渲染的管理端原型；PostgreSQL 支撑登录、26 项固定配置（按需求基线账本）、管理员账号启停、操作日志；有 `/knowledge` 知识库管理页（上传 / 切片查看 / 重建 / 软删）；提供带 `X-Internal-Token` 的 `/api/internal/assistant-runtime-config`。尚无仪表盘、日志筛选分页、账号生命周期，以及反馈 / 分析 / 对话三个业务页。 |
 | `user-portal` | 8081 | 过渡期 Thymeleaf 前台原型；任意用户名 + 密码 `123456` 的演示登录；页面骨架和问答页，经 `AssistantGatewayService` 代理到 8082。Vue 工程还未创建。 |
-| `intelligent-qa` | 8082 | 独立问答服务。已有会话、消息、运行配置和聊天 API，但会话只在内存，回答、引用和建议追问都是硬编码占位，状态固定为 `PENDING_IMPLEMENTATION`。尚未接数据库、检索或大模型。 |
+| `intelligent-qa` | 8082 | 独立问答服务。会话/消息/引用已落 PostgreSQL，`schema.sql` 每次启动幂等执行；运行时配置从 system-config 拉取，失败回退 cached/local；已有 `/api/admin/kb/**` 文档上传 / 同步解析切片 / 重建 / 软删；关键词召回 `retrieval/RetrievalService.searchByKeyword` 已实现（服务层，未接聊天）。聊天仍为占位实现（硬编码回答与引用、状态 `PENDING_IMPLEMENTATION`），Embedding、模型调用和阈值门尚未做完。 |
 
 当前 `intelligent-qa` 的关键缺口：
 
-- `pom.xml` 没有 JDBC 驱动，且没有数据源配置；其 `src/main/resources/sql/schema.sql` 目前不会执行。
-- `AssistantService` 用 `ConcurrentHashMap` 保存数据，重启即丢失；它读取的是自己的 `app.assistant.runtime.*`，后台修改配置不会影响它。
-- `AssistantRuntimeConfigService` 没有 API Key、模型调用代码，也没有真正的检索、重排、引用解析或 `qa_gate_log`。
+- 2026-12-25 已完成第 1–2 步的代码部分：26 项配置账本、`/api/internal/assistant-runtime-config` 内部令牌接口、`RuntimeConfigClient`（启动拉取 + 60s 刷新）、JDBC/数据源、`qa_conversation` / `qa_message` / `qa_citation` 持久化和软删。
+- 2026-12-30 已完成知识库上传与切片：`/api/admin/kb/**`（`X-Internal-Token` 保护）上传 `.md` / `.txt`、sha256 去重、同步解析、切片分页、重建索引、软删；管理端 `/knowledge` 页面已可操作，并写 `operation_log`。`kb_document` / `kb_chunk` / `kb_ingest_task` 已进入业务链路；`qa_gate_log` / `qa_feedback` 仍只有表。
+- 2026-12-31 已完成关键词召回：`retrieval/RetrievalService.searchByKeyword` 基于 `pg_trgm`（`word_similarity`）与大小写不敏感子串，返回 0–1 分数、按分数降序的候选片段（只读 `READY` 且未软删的文档 / 切片，top-k 取运行时配置）；9 个集成测试覆盖。只提供内部服务，未改聊天接口。
+- 仍然缺：语义检索与 Embedding、把关键词召回接入聊天、DeepSeek 生成、四模式阈值门、引用解析、`qa_gate_log` 写入、首批 12–18 篇官方语料导入、反馈/分析/另两个管理端业务页、Vue 前台工程。聊天响应仍是 `PENDING_IMPLEMENTATION` 占位，不能对外写成 RAG 已完成。
+- 本机基础环境（2026-12-25）已就绪：PostgreSQL 已启用 `pg_trgm` 与 pgvector 0.8.2，`kb_chunk` 已补 `embedding vector(1024)`；Ollama 0.24.0 作为 launchd 服务运行，`bge-m3` 已拉取并通过 OpenAI 兼容接口验证为 1024 维；`model.llm.api-key` 已写入本机 `system_config` 并验证 `deepseek-flash` 可调用（密钥值不写进文档、代码或日志；不要回显）。真实生成、检索与阈值门还没有接进聊天链路。
+- 配置单轨、持久化和重启不丢已实测；公开 `/api/assistant/runtime-config` 返回 `source`（remote / cached / local），`apiKey` 不回显，只返回 `apiKeyConfigured`。
 
 ## 最新设计文档与阅读顺序
 
@@ -42,6 +54,8 @@ JavaKQA 是一个面向 Java 后端技术生态的**编程技术文档问答助�
 8. `document/开题报告-*.md`：课题背景和预期成果，属于背景材料，不应当作接口规范。
 9. [`document/术语表.md`](document/术语表.md)：Ollama、Embedding、bge-m3、pgvector 等概念在本项目中的分工。
 10. [`document/adr/`](document/adr/)：需求与架构决策记录。状态为“提议中”的方案还未定案；确认后改为“已接受”，并同步需求基线。
+11. [`document/实施记录/`](document/实施记录/README.md)：按日期记录实际做了什么、验收证据与未完成项；它只描述实施状态，不扩大本轮范围。
+12. [`document/开发进度归档.md`](document/开发进度归档.md)：截至 2026-12-31 的整体进度快照（逐项对照、验证证据、下一步）；更新进度时同步这里。
 
 冲突时按以下规则处理：
 
@@ -74,10 +88,10 @@ JavaKQA 是一个面向 Java 后端技术生态的**编程技术文档问答助�
 
 ### 配置与数据
 
-- 配置项由 `SystemConfigCatalog` 的固定目录定义，不允许管理员任意新增键。本轮逐键目录以需求基线“配置账本”为准；不得照搬 34 项，也不展示未实现、未读取的开关。当前 22 项里未生效的旧项也要按账本清理。
-- 必须打通**配置单轨**：`system-config` 提供带 `X-Internal-Token` 的 `/api/internal/assistant-runtime-config`；`intelligent-qa` 通过 `RuntimeConfigClient` 拉取并定时刷新，失败时才回退缓存/本地配置。当前问答仍只读自己的 properties，这一点必须先改。
+- 配置项由 `SystemConfigCatalog` 的固定目录定义，不允许管理员任意新增键。本轮逐键目录以需求基线“配置账本”为准；不得照搬 34 项，也不展示未实现、未读取的开关。当前已按账本收敛为 26 项，并清理了账本外的旧键。
+- **配置单轨已打通**：`system-config` 提供带 `X-Internal-Token` 的 `/api/internal/assistant-runtime-config`；`intelligent-qa` 通过 `RuntimeConfigClient` 拉取并定时刷新，失败时回退缓存/本地配置。共享令牌来自 `JAVAKQA_INTERNAL_TOKEN`，未配置时内部接口返回 401，问答侧回退 local。改配置后不要绕过公开响应脱敏：公开接口只给 `apiKeyConfigured`。
 - 表结构必须用可重复执行的增量 DDL（`if not exists` 等）；不要删除或清空已有用户数据。问答侧接入数据库前必须先完成依赖、数据源和 schema 初始化，不能只添加实体类或死 SQL。
-- 本轮涉及 `qa_conversation`、`qa_message`、`qa_citation`、`qa_gate_log`、`kb_document`、`kb_chunk`、`kb_ingest_task`、`qa_feedback`；`kb_gap_item` 与知识缺口工单后置。当前真正生效的只有 `system-config` 的 `sys_user`、`system_config`、`operation_log`。
+- 本轮涉及 `qa_conversation`、`qa_message`、`qa_citation`、`qa_gate_log`、`kb_document`、`kb_chunk`、`kb_ingest_task`、`qa_feedback`；`kb_gap_item` 与知识缺口工单后置。以上 8 张表已在 intelligent-qa 的 `schema.sql` 中创建；目前实际读写的是 `qa_conversation` / `qa_message` / `qa_citation` 与 `kb_document` / `kb_chunk` / `kb_ingest_task`，`qa_gate_log` / `qa_feedback` 尚未进入业务链路。
 - 持久化按设计用 JDBC（当前实际为 `spring-boot-starter-jdbc` / `JdbcTemplate`）；不要擅自引入 JPA 或另一套 ORM。SQL 值一律参数绑定，不拼接用户输入。
 - PostgreSQL 是主存储和检索方案；语义检索走 pgvector，不引入 Milvus/Elasticsearch 等额外系统。pgvector/中文分词的可用性与降级方案见两份设计文档。
 
@@ -94,6 +108,9 @@ JavaKQA 是一个面向 Java 后端技术生态的**编程技术文档问答助�
 前提：JDK 17+、仓库自带 Maven Wrapper、可访问的 PostgreSQL。`system-config` 默认连 `localhost:5432/postgres`，默认数据源账号密码和初始管理员（`admin / 123456`）只用于本地演示。不要提交真实密钥；新增凭证优先走环境变量。
 
 ```bash
+# 本地联调前在两侧进程设置同一个内部令牌（示例占位，不要把真实令牌提交进仓库）
+export JAVAKQA_INTERNAL_TOKEN=<local-dev-token>
+
 # 先启动 PostgreSQL，再分别启动三个服务（建议顺序）
 ./mvnw -pl system-config -am spring-boot:run
 ./mvnw -pl intelligent-qa -am spring-boot:run
@@ -110,17 +127,17 @@ JavaKQA 是一个面向 Java 后端技术生态的**编程技术文档问答助�
 
 - 入口：管理端 `http://localhost:8080/login`，前台 `http://localhost:8081/login`，问答服务 `http://localhost:8082`。前台 `/api/assistant/**` 会代理到 8082；要体验问答页，三个服务都要启动。
 - `system-config` 的测试是 `@SpringBootTest`，会真实连接本地 PostgreSQL 并可能写入登录/操作日志，不是纯内存测试。数据库不可用时应先修复环境，不要通过删断言让测试变绿。
-- `user-portal` 的代理测试用 mock 隔离 `AssistantGatewayService`；`intelligent-qa` 的当前测试验证的是占位行为，改造后要连同这些断言一起更新。
+- `user-portal` 的代理测试用 mock 隔离 `AssistantGatewayService`；`intelligent-qa` 的测试是 `@SpringBootTest`，会真实连接本地 PostgreSQL（schema 会自动初始化），验证占位聊天、持久化和配置回退；加入真实检索/生成后要连同这些断言一起更新。
 - 当前仓库没有 `package.json` 或可运行的 Vue 工程，不要虚构 `npm run build` 已可用。
 
 ## 建议的推进顺序
 
-1. **把问答骨架变成真实闭环**：先做 P0.5（JDBC、数据源、问答表、持久化）和配置单轨；再做文档上传/切片、关键词召回、DeepSeek 生成、四模式与阈值门、引用解析和 `qa_gate_log`。随后接 Ollama Embedding 与 pgvector，完成语义召回和加权混合召回。验收以需求基线第 4 节为准。
+1. **把问答骨架变成真实闭环**：P0.5（JDBC、问答表、持久化）、配置单轨、文档上传/切片、关键词召回已完成；下一步把关键词召回接入 `AssistantService.chat`，再做 DeepSeek 生成、四模式与阈值门、引用解析和 `qa_gate_log`。随后接 Ollama Embedding 与 pgvector，完成语义召回和加权混合召回。验收以需求基线第 4 节为准。
 2. **用户前台迁 Vue M1–M4**：按 ADR-0011 的七类页面做，当前先继续用演示登录；真实 `portal_user` 账号后置。Vue 不重复实现管理端的知识库管理、反馈处理、全局分析、对话清理和系统配置页。
 3. **管理端本轮范围**：保留现有登录、配置、管理员新增/启停、最近日志，新增知识库、反馈、分析、对话四个真实业务页；不要按 P1–P8 全量重构，仪表盘、账号生命周期、登录锁定、详细审计、日志筛选分页等属于 backlog。
 4. 后续增强（SSE、LLM 查询改写、LLM 判活、重排、知识缺口工单、完整账号体系等）只在核心闭环完成后按剩余时间挑选；用 `qa_gate_log` 和真实反馈决定是否值得做，不要提前堆复杂度。
 
-每次任务尽量交付一个可验证的小闭环：先读相关模块与设计文档，检查 `git status`/现有改动，做最小必要修改，补对应测试，运行受影响模块的测试，最后确认 Diff 只包含本次意图并同步文档。未明确要求时不要提交、推送、重置或清理他人的未提交修改。
+每次任务的流程以《开发规范》为准：先读相关模块与设计文档、检查 `git status`/现有改动 →（命中《开发规范》§2.1 的改动先写一页 spec）→ 给出方案并等待用户确认 → 做最小必要修改并补测试 → 运行受影响模块的测试 → 自审 Diff 只包含本次意图并同步文档。**未确认前不得改动**。未明确要求时不要提交、推送、重置或清理他人的未提交修改。
 
 ## 演示态安全提醒
 

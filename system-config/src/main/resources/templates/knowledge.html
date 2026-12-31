@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>知识库管理</title>
+	<link rel="stylesheet" th:href="@{/css/app.css(v='20261230a')}">
+</head>
+<body>
+<div class="layout">
+	<aside class="sidebar">
+		<div>
+			<div class="brand-kicker">JavaKQA</div>
+			<h1>系统配置后台</h1>
+			<p>用于维护智能问答系统的知识库文档、运行参数、管理员账号和操作记录。</p>
+		</div>
+		<nav class="menu">
+			<a th:href="@{/configs}">配置管理</a>
+			<a class="active" th:href="@{/knowledge}">知识库管理</a>
+			<a th:href="@{/users}">管理员账号</a>
+			<a th:href="@{/logs}">操作日志</a>
+		</nav>
+		<form th:action="@{/logout}" method="post">
+			<button type="submit">退出登录</button>
+		</form>
+	</aside>
+
+	<main class="content">
+		<header class="page-header">
+			<div>
+				<h2>知识库管理</h2>
+				<p>上传整理好的官方文档节选（.md / .txt），系统会保存原件、解析并按章节切片；可查看切片、重建索引和软删文档。</p>
+			</div>
+			<div class="user-badge" th:if="${currentUser != null}">
+				<div th:text="'当前登录：' + ${currentUser.username}"></div>
+				<div th:text="'角色：' + ${currentUser.roleCode}"></div>
+			</div>
+		</header>
+
+		<div class="message" th:if="${message}" th:text="${message}"></div>
+		<div class="error-message" th:if="${errorMessage}" th:text="${errorMessage}"></div>
+
+		<section class="panel kb-upload-panel">
+			<h3>上传官方文档节选</h3>
+			<p>一期只接受 <strong>.md</strong> / <strong>.txt</strong>，单文件不超过 10 MB。上传成功后同步解析切片；请如实填写原始链接，方便回答时展示可追溯来源。</p>
+			<form th:action="@{/knowledge/upload}" method="post" enctype="multipart/form-data" class="kb-upload-form">
+				<div class="kb-field">
+					<label for="title">文档标题</label>
+					<input id="title" name="title" type="text" maxlength="200" required placeholder="例如：Spring Boot 自动配置原理">
+				</div>
+				<div class="kb-field">
+					<label for="category">技术分类</label>
+					<select id="category" name="category">
+						<option th:each="option : ${categoryOptions}"
+						        th:value="${option.value}" th:text="${option.label}"></option>
+					</select>
+				</div>
+				<div class="kb-field kb-field-wide">
+					<label for="sourceUrl">原始文档链接（source_url）</label>
+					<input id="sourceUrl" name="sourceUrl" type="url" maxlength="500"
+					       placeholder="https://docs.spring.io/...">
+				</div>
+				<div class="kb-field">
+					<label for="file">文档文件</label>
+					<input id="file" name="file" type="file" accept=".md,.txt,text/markdown,text/plain" required>
+				</div>
+				<div class="kb-field kb-field-action">
+					<button class="primary-btn" type="submit">上传并解析</button>
+				</div>
+			</form>
+			<div class="small-note">内容哈希相同的未删除文档会被拒绝，避免重复入库；重建索引会重新读取已保存的原件。</div>
+		</section>
+
+		<section class="table-panel">
+			<div class="kb-list-head">
+				<div>
+					<h3>文档列表</h3>
+					<p th:text="'当前筛选条件下共 ' + ${total} + ' 篇文档'">当前筛选条件下共 0 篇文档</p>
+				</div>
+			</div>
+
+			<form th:action="@{/knowledge}" method="get" class="kb-filter-form">
+				<div class="kb-field">
+					<label for="q">标题线索</label>
+					<input id="q" name="q" type="text" th:value="${filterQuery}" placeholder="标题 / 文件名 / 来源链接">
+				</div>
+				<div class="kb-field">
+					<label for="status">状态</label>
+					<select id="status" name="status">
+						<option value="">全部状态</option>
+						<option th:each="item : ${statusOptions}" th:value="${item}" th:text="${item}"
+						        th:selected="${item == filterStatus}"></option>
+					</select>
+				</div>
+				<div class="kb-field">
+					<label for="filterCategory">技术分类</label>
+					<select id="filterCategory" name="category">
+						<option value="">全部分类</option>
+						<option th:each="option : ${categoryOptions}" th:value="${option.value}" th:text="${option.label}"
+						        th:selected="${option.value == filterCategory}"></option>
+					</select>
+				</div>
+				<input type="hidden" name="size" th:value="${size}">
+				<div class="kb-field kb-field-action">
+					<button class="secondary-btn" type="submit">筛选</button>
+				</div>
+				<div class="kb-field kb-field-action">
+					<a class="secondary-btn" th:href="@{/knowledge}">重置</a>
+				</div>
+			</form>
+
+			<div class="table-wrapper">
+				<table>
+					<thead>
+					<tr>
+						<th>ID</th>
+						<th>文档</th>
+						<th>分类</th>
+						<th>状态</th>
+						<th>切片数</th>
+						<th>上传人</th>
+						<th>更新时间</th>
+						<th>操作</th>
+					</tr>
+					</thead>
+					<tbody>
+					<tr th:each="doc : ${documents}">
+						<td th:text="${doc.id}"></td>
+						<td>
+							<a class="kb-doc-title" th:href="@{/knowledge/{id}(id=${doc.id})}" th:text="${doc.title}"></a>
+							<div class="small-note" th:if="${doc.sourceUrl != null}"
+							     th:text="${doc.sourceUrl}"></div>
+							<div class="small-note" th:if="${doc.sourceUrl == null}">未记录原始链接</div>
+						</td>
+						<td><span class="tag" th:text="${categoryLabels[doc.techCategory]}"></span></td>
+						<td>
+							<span class="status-chip" th:classappend="${doc.status == 'READY'} ? 'enabled' : 'disabled'"
+							      th:text="${doc.status}"></span>
+							<div class="kb-error" th:if="${doc.errorMessage != null}" th:text="${doc.errorMessage}"></div>
+						</td>
+						<td th:text="${doc.chunkCount}"></td>
+						<td th:text="${doc.uploadedBy != null ? doc.uploadedBy : '—'}"></td>
+						<td th:text="${doc.updatedAt != null ? #temporals.format(doc.updatedAt, 'MM-dd HH:mm') : '—'}"></td>
+						<td>
+							<div class="kb-actions">
+								<a class="secondary-btn kb-small-btn" th:href="@{/knowledge/{id}(id=${doc.id})}">查看</a>
+								<form th:action="@{/knowledge/{id}/reindex(id=${doc.id})}" method="post">
+									<button class="secondary-btn kb-small-btn" type="submit">重建索引</button>
+								</form>
+								<form th:action="@{/knowledge/{id}/delete(id=${doc.id})}" method="post"
+								      onsubmit="return confirm('确认删除该文档？删除后列表不再展示。');">
+									<button class="danger-btn kb-small-btn" type="submit">删除</button>
+								</form>
+							</div>
+						</td>
+					</tr>
+					<tr th:if="${#lists.isEmpty(documents)}">
+						<td colspan="8">当前条件下还没有知识库文档。</td>
+					</tr>
+					</tbody>
+				</table>
+			</div>
+
+			<div class="kb-pagination" th:if="${totalPages > 0}">
+				<a class="secondary-btn kb-small-btn" th:if="${page > 1}"
+				   th:href="@{/knowledge(page=${page - 1}, size=${size}, status=${filterStatus}, category=${filterCategory}, q=${filterQuery})}">上一页</a>
+				<span class="small-note" th:text="|第 ${page} / ${totalPages} 页|"></span>
+				<a class="secondary-btn kb-small-btn" th:if="${page < totalPages}"
+				   th:href="@{/knowledge(page=${page + 1}, size=${size}, status=${filterStatus}, category=${filterCategory}, q=${filterQuery})}">下一页</a>
+			</div>
+		</section>
+	</main>
+</div>
+</body>
+</html>

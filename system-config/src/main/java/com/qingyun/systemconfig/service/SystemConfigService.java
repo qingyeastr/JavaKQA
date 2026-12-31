@@ -21,6 +21,18 @@ public class SystemConfigService {
 
     private static final int DEFAULT_LLM_TIMEOUT_MS = 30000;
 
+    /**
+     * 仍然等于旧版目录默认值的项，在升级到本轮配置账本时迁移到新默认值；
+     * 管理员已经改过的值保持不动。
+     */
+    private static final Map<String, String> LEGACY_DEFAULT_VALUES = Map.of(
+            "model.llm.model-id", "gpt-4.1",
+            "model.llm.api-base-url", "https://api.openai.com/v1",
+            "model.embedding.name", "text-embedding-3-large",
+            "model.embedding.dimension", "3072",
+            "model.embedding.api-url", "https://api.openai.com/v1/embeddings",
+            "prompt.system.template", "你是一个面向 Java 后端技术文档的问答助手，请结合检索结果回答问题。");
+
     private final SystemConfigRepository systemConfigRepository;
     private final OperationLogService operationLogService;
 
@@ -77,6 +89,12 @@ public class SystemConfigService {
                 existingItem.setDescription(definition.description());
                 changed = true;
             }
+            if (existingItem.getConfigValue() != null
+                    && existingItem.getConfigValue().equals(LEGACY_DEFAULT_VALUES.get(definition.key()))
+                    && !definition.defaultValue().equals(existingItem.getConfigValue())) {
+                existingItem.setConfigValue(definition.defaultValue());
+                changed = true;
+            }
             String normalizedCatalogValue = normalizeCatalogValue(definition, existingItem.getConfigValue());
             if (StringUtils.hasText(normalizedCatalogValue)
                     && !normalizedCatalogValue.equals(existingItem.getConfigValue())) {
@@ -92,6 +110,12 @@ public class SystemConfigService {
                 systemConfigRepository.update(existingItem.getId(), existingItem);
             }
         }
+
+        // 配置账本外的旧键不再被问答侧读取，也不应继续出现在后台页面上。
+        // 先完成新键补齐与旧值迁移，再清理，避免首次升级时丢失可迁移的旧值。
+        systemConfigRepository.deleteByConfigKeyNotIn(SystemConfigCatalog.items().stream()
+                .map(ConfigItemDefinition::key)
+                .toList());
     }
 
     public void updateFixedConfig(Long id, String configKey, String configValue, boolean enabled, LoginUser operator) {
@@ -186,42 +210,6 @@ public class SystemConfigService {
             throw new IllegalArgumentException("JSON 类型配置需要以 {} 或 [] 结构保存");
         }
         return trimmed;
-    }
-
-    private String stringValue(Map<String, SystemConfigItem> configIndex, String key) {
-        SystemConfigItem item = configIndex.get(key);
-        if (item != null && StringUtils.hasText(item.getConfigValue())) {
-            return item.getConfigValue();
-        }
-        return SystemConfigCatalog.findItem(key).map(ConfigItemDefinition::defaultValue).orElse("");
-    }
-
-    private String stringValue(Map<String, SystemConfigItem> configIndex, String primaryKey, String fallbackKey) {
-        String primaryValue = stringValue(configIndex, primaryKey);
-        if (StringUtils.hasText(primaryValue)) {
-            return primaryValue;
-        }
-        return stringValue(configIndex, fallbackKey);
-    }
-
-    private int intValue(Map<String, SystemConfigItem> configIndex, String key) {
-        return Integer.parseInt(stringValue(configIndex, key));
-    }
-
-    private int intValue(Map<String, SystemConfigItem> configIndex, String key, int defaultValue) {
-        String value = stringValue(configIndex, key);
-        if (!StringUtils.hasText(value)) {
-            return defaultValue;
-        }
-        return Integer.parseInt(value);
-    }
-
-    private double doubleValue(Map<String, SystemConfigItem> configIndex, String key) {
-        return Double.parseDouble(stringValue(configIndex, key));
-    }
-
-    private boolean booleanValue(Map<String, SystemConfigItem> configIndex, String key) {
-        return Boolean.parseBoolean(stringValue(configIndex, key));
     }
 
     private String legacyValueFor(String configKey, Map<String, SystemConfigItem> existingItems) {

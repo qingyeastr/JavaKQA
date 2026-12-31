@@ -12,19 +12,18 @@ import com.qingyun.intelligentqa.api.assistant.AssistantRuntimeConfigResponse;
 import com.qingyun.intelligentqa.domain.AssistantCitation;
 import com.qingyun.intelligentqa.domain.AssistantConversation;
 import com.qingyun.intelligentqa.domain.AssistantMessage;
+import com.qingyun.intelligentqa.repository.CitationRepository;
+import com.qingyun.intelligentqa.repository.ConversationRepository;
+import com.qingyun.intelligentqa.repository.MessageRepository;
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.CopyOnWriteArrayList;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
 
 @Service
 public class AssistantService {
@@ -35,11 +34,19 @@ public class AssistantService {
     private static final String PLACEHOLDER_STATUS = "PENDING_IMPLEMENTATION";
 
     private final AssistantRuntimeConfigService runtimeConfigService;
-    private final ConcurrentMap<String, AssistantConversation> conversations = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, CopyOnWriteArrayList<AssistantMessage>> messagesByConversation = new ConcurrentHashMap<>();
+    private final ConversationRepository conversationRepository;
+    private final MessageRepository messageRepository;
+    private final CitationRepository citationRepository;
 
-    public AssistantService(AssistantRuntimeConfigService runtimeConfigService) {
+    public AssistantService(
+            AssistantRuntimeConfigService runtimeConfigService,
+            ConversationRepository conversationRepository,
+            MessageRepository messageRepository,
+            CitationRepository citationRepository) {
         this.runtimeConfigService = runtimeConfigService;
+        this.conversationRepository = conversationRepository;
+        this.messageRepository = messageRepository;
+        this.citationRepository = citationRepository;
     }
 
     public AssistantConversationCreatedResponse createConversation(String userId) {
@@ -52,16 +59,14 @@ public class AssistantService {
 
     public List<AssistantConversationSummaryResponse> listConversations(String userId) {
         String normalizedUserId = normalizeUserId(userId);
-        return conversations.values().stream()
-                .filter(conversation -> conversation.userId().equals(normalizedUserId))
-                .sorted(Comparator.comparing(AssistantConversation::updatedAt).reversed())
+        return conversationRepository.findByUserId(normalizedUserId).stream()
                 .map(this::toSummaryResponse)
                 .toList();
     }
 
     public AssistantConversationMessagesResponse conversationMessages(String userId, String conversationId) {
         AssistantConversation conversation = requireConversation(normalizeUserId(userId), conversationId);
-        List<AssistantMessageResponse> messages = messageList(conversationId).stream()
+        List<AssistantMessageResponse> messages = messageRepository.findByConversationId(conversationId).stream()
                 .map(this::toMessageResponse)
                 .toList();
         return new AssistantConversationMessagesResponse(
@@ -71,12 +76,15 @@ public class AssistantService {
                 messages);
     }
 
+    @Transactional
     public void deleteConversation(String userId, String conversationId) {
         AssistantConversation conversation = requireConversation(normalizeUserId(userId), conversationId);
-        conversations.remove(conversation.conversationId());
-        messagesByConversation.remove(conversation.conversationId());
+        LocalDateTime deletedAt = LocalDateTime.now();
+        messageRepository.softDeleteByConversationId(conversation.conversationId(), deletedAt);
+        conversationRepository.softDelete(conversation.conversationId(), conversation.userId(), deletedAt);
     }
 
+    @Transactional
     public AssistantChatResponse chat(String userId, AssistantChatRequest request) {
         String normalizedUserId = normalizeUserId(userId);
         AssistantConversation conversation = StringUtils.hasText(request.conversationId())
@@ -98,7 +106,7 @@ public class AssistantService {
                 List.of(),
                 List.of(),
                 now);
-        appendMessage(conversation.conversationId(), userMessage);
+        messageRepository.insert(userMessage);
 
         List<AssistantCitation> citations = buildCitations(trimmedQuestion);
         List<String> suggestions = buildSuggestions(trimmedQuestion);
@@ -116,11 +124,12 @@ public class AssistantService {
                 suggestions,
                 citations,
                 LocalDateTime.now());
-        appendMessage(conversation.conversationId(), assistantMessage);
+        messageRepository.insert(assistantMessage);
+        citationRepository.insertAll(assistantMessage.messageId(), citations);
 
         AssistantConversation refreshedConversation = refreshConversation(conversation, trimmedQuestion,
                 assistantMessage.createdAt());
-        conversations.put(refreshedConversation.conversationId(), refreshedConversation);
+        conversationRepository.update(refreshedConversation);
 
         return new AssistantChatResponse(
                 refreshedConversation.conversationId(),
@@ -130,7 +139,6 @@ public class AssistantService {
                 assistantMessage.content(),
                 citations.stream().map(this::toCitationResponse).toList(),
                 suggestions,
-                runtimeConfig,
                 assistantMessage.createdAt());
     }
 
@@ -139,7 +147,7 @@ public class AssistantService {
     }
 
     public AssistantHealthResponse health() {
-        return new AssistantHealthResponse("UP", LocalDateTime.now(), conversations.size());
+        return new AssistantHealthResponse("UP", LocalDateTime.now(), conversationRepository.countActive());
     }
 
     private AssistantConversation createConversationRecord(String userId) {
@@ -152,25 +160,13 @@ public class AssistantService {
                 null,
                 now,
                 now);
-        conversations.put(conversation.conversationId(), conversation);
-        messagesByConversation.put(conversation.conversationId(), new CopyOnWriteArrayList<>());
+        conversationRepository.insert(conversation);
         return conversation;
     }
 
     private AssistantConversation requireConversation(String userId, String conversationId) {
-        AssistantConversation conversation = conversations.get(conversationId);
-        if (conversation == null || !conversation.userId().equals(userId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
-        }
-        return conversation;
-    }
-
-    private void appendMessage(String conversationId, AssistantMessage message) {
-        messagesByConversation.computeIfAbsent(conversationId, key -> new CopyOnWriteArrayList<>()).add(message);
-    }
-
-    private List<AssistantMessage> messageList(String conversationId) {
-        return messagesByConversation.getOrDefault(conversationId, new CopyOnWriteArrayList<>());
+        return conversationRepository.findOwned(conversationId, userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在"));
     }
 
     private AssistantConversation refreshConversation(
@@ -192,10 +188,10 @@ public class AssistantService {
     }
 
     private AssistantConversationSummaryResponse toSummaryResponse(AssistantConversation conversation) {
-        List<AssistantMessage> messages = messageList(conversation.conversationId());
-        String preview = messages.isEmpty()
+        String lastContent = messageRepository.findLastContent(conversation.conversationId());
+        String preview = !StringUtils.hasText(lastContent)
                 ? "等待你的第一条问题"
-                : abbreviate(messages.get(messages.size() - 1).content(), 38);
+                : abbreviate(lastContent, 38);
         return new AssistantConversationSummaryResponse(
                 conversation.conversationId(),
                 conversation.title(),
@@ -214,7 +210,9 @@ public class AssistantService {
                 message.modelId(),
                 message.latencyMs(),
                 message.followUpSuggestions(),
-                message.citations().stream().map(this::toCitationResponse).toList(),
+                citationRepository.findByMessageId(message.messageId()).stream()
+                        .map(this::toCitationResponse)
+                        .toList(),
                 message.createdAt());
     }
 

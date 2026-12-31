@@ -2,6 +2,7 @@ package com.qingyun.systemconfig.repository;
 
 import com.qingyun.systemconfig.model.SystemConfigItem;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -110,5 +111,14 @@ public class SystemConfigRepository {
     public void updateEnabled(Long id, boolean enabled, LocalDateTime updatedAt) {
         String sql = "update system_config set is_enabled = ?, updated_at = ? where id = ?";
         jdbcTemplate.update(sql, enabled, updatedAt, id);
+    }
+
+    public int deleteByConfigKeyNotIn(Collection<String> retainedKeys) {
+        if (retainedKeys == null || retainedKeys.isEmpty()) {
+            throw new IllegalArgumentException("保留的配置键不能为空，拒绝清空 system_config");
+        }
+        String placeholders = retainedKeys.stream().map(key -> "?").collect(java.util.stream.Collectors.joining(", "));
+        String sql = "delete from system_config where config_key not in (" + placeholders + ")";
+        return jdbcTemplate.update(sql, retainedKeys.toArray());
     }
 }

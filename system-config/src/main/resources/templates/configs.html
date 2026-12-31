@@ -16,6 +16,7 @@
 		</div>
 		<nav class="menu">
 			<a class="active" th:href="@{/configs}">配置管理</a>
+			<a th:href="@{/knowledge}">知识库管理</a>
 			<a th:href="@{/users}">管理员账号</a>
 			<a th:href="@{/logs}">操作日志</a>
 		</nav>
@@ -200,8 +201,8 @@
 									</select>
 									<input type="number" step="0.01" name="configValue" th:if="${definition.valueType == 'number'}" th:value="${config.configValue}">
 									<input type="password" name="configValue" th:if="${definition.sensitive}" placeholder="已配置时留空表示保持原值">
-									<textarea name="configValue" th:if="${definition.valueType == 'json' || definition.key == 'prompt.system.template'}" th:text="${config.configValue}"></textarea>
-									<input type="text" name="configValue" th:if="${definition.valueType == 'string' && !definition.sensitive && definition.key != 'prompt.system.template'}" th:value="${config.configValue}">
+									<textarea name="configValue" th:if="${definition.valueType == 'json' || definition.key.endsWith('.template')}" th:text="${config.configValue}"></textarea>
+									<input type="text" name="configValue" th:if="${definition.valueType == 'string' && !definition.sensitive && !definition.key.endsWith('.template')}" th:value="${config.configValue}">
 									<div class="small-note" th:if="${definition.sensitive}">敏感配置不会在页面回显，留空表示不修改当前值。</div>
 								</div>
 								<div class="actions">

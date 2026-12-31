@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>知识库文档详情</title>
+	<link rel="stylesheet" th:href="@{/css/app.css(v='20261230a')}">
+</head>
+<body>
+<div class="layout">
+	<aside class="sidebar">
+		<div>
+			<div class="brand-kicker">JavaKQA</div>
+			<h1>系统配置后台</h1>
+			<p>用于维护智能问答系统的知识库文档、运行参数、管理员账号和操作记录。</p>
+		</div>
+		<nav class="menu">
+			<a th:href="@{/configs}">配置管理</a>
+			<a class="active" th:href="@{/knowledge}">知识库管理</a>
+			<a th:href="@{/users}">管理员账号</a>
+			<a th:href="@{/logs}">操作日志</a>
+		</nav>
+		<form th:action="@{/logout}" method="post">
+			<button type="submit">退出登录</button>
+		</form>
+	</aside>
+
+	<main class="content">
+		<header class="page-header">
+			<div>
+				<h2 th:text="${document.title}">文档标题</h2>
+				<p th:text="|文档 ID ${document.id} · ${categoryLabels[document.techCategory]}|">文档信息</p>
+			</div>
+			<a class="secondary-btn" th:href="@{/knowledge}">返回文档列表</a>
+		</header>
+
+		<div class="message" th:if="${message}" th:text="${message}"></div>
+		<div class="error-message" th:if="${errorMessage}" th:text="${errorMessage}"></div>
+
+		<section class="panel">
+			<div class="kb-detail-actions">
+				<form th:action="@{/knowledge/{id}/reindex(id=${document.id})}" method="post">
+					<button class="secondary-btn" type="submit">重建索引</button>
+				</form>
+				<form th:action="@{/knowledge/{id}/delete(id=${document.id})}" method="post"
+				      onsubmit="return confirm('确认删除该文档？删除后列表不再展示。');">
+					<button class="danger-btn" type="submit">删除文档</button>
+				</form>
+			</div>
+
+			<div class="kb-error" th:if="${document.errorMessage != null}">
+				解析失败原因：<span th:text="${document.errorMessage}"></span>
+			</div>
+
+			<div class="kb-detail-grid">
+				<div>
+					<span class="small-note">状态</span>
+					<div>
+						<span class="status-chip" th:classappend="${document.status == 'READY'} ? 'enabled' : 'disabled'"
+						      th:text="${document.status}"></span>
+					</div>
+				</div>
+				<div>
+					<span class="small-note">切片数</span>
+					<strong th:text="${document.chunkCount}"></strong>
+				</div>
+				<div>
+					<span class="small-note">原文件名</span>
+					<strong th:text="${document.fileName != null ? document.fileName : '—'}"></strong>
+				</div>
+				<div>
+					<span class="small-note">文件大小</span>
+					<strong th:text="${document.fileSize != null ? #numbers.formatDecimal(document.fileSize / 1024.0, 1, 1) + ' KB' : '—'}"></strong>
+				</div>
+				<div>
+					<span class="small-note">上传人</span>
+					<strong th:text="${document.uploadedBy != null ? document.uploadedBy : '—'}"></strong>
+				</div>
+				<div>
+					<span class="small-note">上传时间</span>
+					<strong th:text="${document.createdAt != null ? #temporals.format(document.createdAt, 'yyyy-MM-dd HH:mm:ss') : '—'}"></strong>
+				</div>
+				<div>
+					<span class="small-note">解析时间</span>
+					<strong th:text="${document.parsedAt != null ? #temporals.format(document.parsedAt, 'yyyy-MM-dd HH:mm:ss') : '—'}"></strong>
+				</div>
+				<div class="kb-detail-wide">
+					<span class="small-note">原始链接</span>
+					<div th:if="${document.sourceUrl != null}">
+						<a class="kb-doc-title" th:href="${document.sourceUrl}" target="_blank" rel="noopener"
+						   th:text="${document.sourceUrl}"></a>
+					</div>
+					<div th:if="${document.sourceUrl == null}">未记录原始链接</div>
+				</div>
+				<div class="kb-detail-wide">
+					<span class="small-note">内容哈希</span>
+					<code th:text="${document.contentHash}"></code>
+				</div>
+			</div>
+		</section>
+
+		<section class="panel">
+			<div class="kb-list-head">
+				<div>
+					<h3>切片预览</h3>
+					<p th:text="|共 ${total} 条切片，按 chunk_index 排序。点开“查看全文”可阅读完整切片。|"></p>
+				</div>
+			</div>
+
+			<div class="kb-chunk-list" th:if="${!#lists.isEmpty(chunks)}">
+				<article class="kb-chunk-card" th:each="chunk : ${chunks}">
+					<div class="kb-chunk-head">
+						<strong>
+							#<span th:text="${chunk.chunkIndex}"></span>
+							·
+							<span th:text="${chunk.sectionTitle != null ? chunk.sectionTitle : '未分节'}"></span>
+						</strong>
+						<span class="small-note" th:text="${chunk.charCount != null ? chunk.charCount + ' 字' : ''}"></span>
+					</div>
+					<p class="small-note" th:text="${#strings.abbreviate(chunk.content, 120)}"></p>
+					<details>
+						<summary>查看全文</summary>
+						<div class="kb-chunk-content" th:text="${chunk.content}"></div>
+					</details>
+				</article>
+			</div>
+			<p th:if="${#lists.isEmpty(chunks)}">这篇文档还没有切片。</p>
+
+			<div class="kb-pagination" th:if="${totalPages > 0}">
+				<a class="secondary-btn kb-small-btn" th:if="${page > 1}"
+				   th:href="@{/knowledge/{id}(id=${document.id}, chunkPage=${page - 1}, chunkSize=${size})}">上一页</a>
+				<span class="small-note" th:text="|第 ${page} / ${totalPages} 页|"></span>
+				<a class="secondary-btn kb-small-btn" th:if="${page < totalPages}"
+				   th:href="@{/knowledge/{id}(id=${document.id}, chunkPage=${page + 1}, chunkSize=${size})}">下一页</a>
+			</div>
+		</section>
+	</main>
+</div>
+</body>
+</html>

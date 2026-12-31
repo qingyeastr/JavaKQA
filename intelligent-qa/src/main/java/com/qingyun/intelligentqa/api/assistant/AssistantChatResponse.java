@@ -11,6 +11,5 @@ public record AssistantChatResponse(
         String answer,
         List<AssistantCitationResponse> citations,
         List<String> followUpSuggestions,
-        AssistantRuntimeConfigResponse runtimeConfig,
         LocalDateTime createdAt) {
 }

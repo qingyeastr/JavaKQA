@@ -52,3 +52,8 @@
 - 两侧 Embedding 配置默认值统一为 `bge-m3`、1024 维，并去掉不适用的旧 OpenAI 默认地址或说明其替换方式。
 - 先做关键词阶段，仍须提前准备 Embedding 服务和 pgvector，确保语义阶段无需推翻配置。
 - 换模型或维度时必须重新生成全部片段向量，并重新标定检索阈值，不能只改配置。
+
+## 实施进展（2026-12-25）
+
+- Ollama 0.24.0 已通过 Homebrew 安装并注册为 launchd 服务（`brew services start ollama`）。
+- `bge-m3` 已拉取（约 1.2 GB）；通过 `http://localhost:11434/v1/embeddings` 实测返回 1024 维向量。

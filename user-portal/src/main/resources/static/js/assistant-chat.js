@@ -86,7 +86,7 @@
 			state.runtimeConfig = runtimeConfig;
 			elements.runtimeModel.textContent = runtimeConfig.model.modelId;
 			elements.runtimeRetrieval.textContent = `${runtimeConfig.retrieval.keywordTopK} / ${runtimeConfig.retrieval.semanticTopK} · TopK`;
-			elements.runtimeReference.textContent = runtimeConfig.prompt.referenceEnabled ? '展示引用来源' : '仅展示答案';
+			elements.runtimeReference.textContent = formatConfigSource(runtimeConfig.source);
 			setConnectionStatus('intelligent-qa 已连接', false);
 		} catch (error) {
 			elements.runtimeModel.textContent = '加载失败';
@@ -95,6 +95,16 @@
 			setConnectionStatus('intelligent-qa 不可用', true);
 			setComposerStatus(error.message, true);
 		}
+	}
+
+	function formatConfigSource(source) {
+		if (source === 'remote') {
+			return '后台配置 · remote';
+		}
+		if (source === 'cached') {
+			return '上次快照 · cached';
+		}
+		return '本地回退 · local';
 	}
 
 	async function loadConversations() {

@@ -1,6 +1,7 @@
 package com.qingyun.userportal.api.assistant;
 
 public record AssistantRuntimeConfigResponse(
+        String source,
         ModelConfig model,
         RetrievalConfig retrieval,
         PromptConfig prompt,
@@ -9,33 +10,38 @@ public record AssistantRuntimeConfigResponse(
     public record ModelConfig(
             String modelId,
             String apiBaseUrl,
-            int timeoutMs,
+            boolean apiKeyConfigured,
+            boolean thinkingEnabled,
+            int maxOutputTokens,
+            double temperature,
             String embeddingModelName,
-            int embeddingDimension) {
+            int embeddingDimension,
+            String embeddingApiUrl) {
     }
 
     public record RetrievalConfig(
             int keywordTopK,
             int semanticTopK,
             double hybridWeight,
-            boolean rerankEnabled,
-            int rerankTopN,
             double similarityThreshold,
-            int minRecallCount) {
+            int minRecallCount,
+            double gateHighThreshold,
+            double gateLowThreshold) {
     }
 
     public record PromptConfig(
             String systemTemplate,
-            boolean queryRewriteEnabled,
+            String groundedTemplate,
+            String hybridTemplate,
+            String generalTemplate,
+            String refusedTemplate,
             int contextWindowSize,
-            int answerMaxLength,
-            boolean referenceEnabled) {
+            int answerMaxLength) {
     }
 
     public record SystemSwitchConfig(
             boolean knowledgeUploadEnabled,
             boolean feedbackEnabled,
-            boolean analyticsEnabled,
-            boolean sensitiveFilterEnabled) {
+            boolean analyticsEnabled) {
     }
 }

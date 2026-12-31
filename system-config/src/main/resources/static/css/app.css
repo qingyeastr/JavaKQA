@@ -1302,3 +1302,160 @@ th {
 		padding: 18px;
 	}
 }
+/* ---- 知识库管理（2026-12-30） ---- */
+.kb-upload-panel {
+	margin-bottom: 18px;
+}
+
+.kb-upload-form,
+.kb-filter-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 14px;
+	margin: 16px 0 10px;
+}
+
+.kb-field {
+	display: grid;
+	gap: 6px;
+	min-width: 170px;
+	flex: 1 1 180px;
+}
+
+.kb-field-wide {
+	flex: 2 1 300px;
+}
+
+.kb-field-action {
+	flex: 0 0 auto;
+	min-width: 0;
+}
+
+.kb-field label {
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--muted);
+}
+
+.kb-list-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-start;
+	gap: 12px;
+}
+
+.kb-doc-title {
+	color: var(--accent-strong);
+	font-weight: 700;
+}
+
+.kb-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+
+.kb-actions form {
+	margin: 0;
+}
+
+.kb-small-btn {
+	display: inline-flex;
+	align-items: center;
+	padding: 7px 11px;
+	border-radius: 999px;
+	font-size: 12px;
+	line-height: 1.2;
+}
+
+.kb-error {
+	margin-top: 6px;
+	padding: 6px 10px;
+	border-radius: 10px;
+	background: var(--danger-soft);
+	color: var(--danger);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.kb-pagination {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-top: 16px;
+}
+
+.kb-pagination a {
+	display: inline-flex;
+}
+
+.kb-detail-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+	margin-bottom: 12px;
+}
+
+.kb-detail-actions form {
+	margin: 0;
+}
+
+.kb-detail-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 18px;
+	margin-top: 14px;
+}
+
+.kb-detail-grid > div {
+	display: grid;
+	gap: 6px;
+	min-width: 0;
+}
+
+.kb-detail-grid strong {
+	overflow-wrap: anywhere;
+}
+
+.kb-detail-wide {
+	grid-column: 1 / -1;
+	overflow-wrap: anywhere;
+}
+
+.kb-chunk-list {
+	display: grid;
+	gap: 12px;
+	margin-top: 14px;
+}
+
+.kb-chunk-card {
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	padding: 16px;
+	background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 250, 252, 0.96));
+}
+
+.kb-chunk-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 12px;
+}
+
+.kb-chunk-content {
+	margin-top: 10px;
+	padding: 12px;
+	border-radius: 10px;
+	background: #f5f8fb;
+	line-height: 1.8;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+	.kb-detail-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
