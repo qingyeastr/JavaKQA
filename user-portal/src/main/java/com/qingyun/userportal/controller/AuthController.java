@@ -4,6 +4,7 @@ import com.qingyun.userportal.service.PortalAuthService;
 import com.qingyun.userportal.web.PortalLoginForm;
 import com.qingyun.userportal.web.PortalSessionConstants;
 import com.qingyun.userportal.web.PortalUserSession;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import java.util.Optional;
@@ -24,8 +25,9 @@ public class AuthController {
     }
 
     @GetMapping("/login")
-    public String loginPage(HttpSession session, Model model) {
-        if (session.getAttribute(PortalSessionConstants.PORTAL_USER) != null) {
+    public String loginPage(HttpServletRequest request, Model model) {
+        HttpSession session = request.getSession(false);
+        if (session != null && session.getAttribute(PortalSessionConstants.PORTAL_USER) != null) {
             return "redirect:/";
         }
         if (!model.containsAttribute("portalLoginForm")) {
@@ -38,6 +40,7 @@ public class AuthController {
     public String login(@Valid @ModelAttribute("portalLoginForm") PortalLoginForm portalLoginForm,
             BindingResult bindingResult,
             HttpSession session,
+            HttpServletRequest servletRequest,
             Model model) {
         if (bindingResult.hasErrors()) {
             return "login";
@@ -50,6 +53,7 @@ public class AuthController {
             return "login";
         }
 
+        servletRequest.changeSessionId();
         session.setAttribute(PortalSessionConstants.PORTAL_USER, portalUser.get());
         return "redirect:/";
     }

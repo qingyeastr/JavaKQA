@@ -1,6 +1,7 @@
 package com.qingyun.userportal.controller;
 
 import com.qingyun.userportal.web.PortalSessionConstants;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.ControllerAdvice;
@@ -16,8 +17,9 @@ public class ViewModelAdvice {
     }
 
     @ModelAttribute("portalUser")
-    public Object portalUser(HttpSession session) {
-        return session.getAttribute(PortalSessionConstants.PORTAL_USER);
+    public Object portalUser(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        return session == null ? null : session.getAttribute(PortalSessionConstants.PORTAL_USER);
     }
 
     @ModelAttribute("adminLoginUrl")

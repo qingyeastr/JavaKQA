@@ -38,7 +38,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -64,6 +66,7 @@ public class AssistantService {
     private final AnswerParser answerParser;
     private final ChatModelClient chatModelClient;
     private final GateLogRepository gateLogRepository;
+    private final TransactionTemplate transactionTemplate;
 
     public AssistantService(
             AssistantRuntimeConfigService runtimeConfigService,
@@ -75,7 +78,8 @@ public class AssistantService {
             PromptAssembler promptAssembler,
             AnswerParser answerParser,
             ChatModelClient chatModelClient,
-            GateLogRepository gateLogRepository) {
+            GateLogRepository gateLogRepository,
+            PlatformTransactionManager transactionManager) {
         this.runtimeConfigService = runtimeConfigService;
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -86,6 +90,7 @@ public class AssistantService {
         this.answerParser = answerParser;
         this.chatModelClient = chatModelClient;
         this.gateLogRepository = gateLogRepository;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     public AssistantConversationCreatedResponse createConversation(String userId) {
@@ -123,7 +128,6 @@ public class AssistantService {
         conversationRepository.softDelete(conversation.conversationId(), conversation.userId(), deletedAt);
     }
 
-    @Transactional
     public AssistantChatResponse chat(String userId, AssistantChatRequest request) {
         long totalStart = System.nanoTime();
         String normalizedUserId = normalizeUserId(userId);
@@ -241,26 +245,28 @@ public class AssistantService {
                 List.of(),
                 citations,
                 now);
-        messageRepository.insert(userMessage);
-        messageRepository.insert(assistantMessage);
-        citationRepository.insertAll(assistantMessageId, citations);
-
         String gateLogMode = "refused".equals(answerMode) ? "refused" : gate.mode();
         String gateLogDecidedBy = "refused".equals(answerMode) ? "model" : gate.decidedBy();
-        gateLogRepository.insert(
-                conversation.conversationId(),
-                assistantMessageId,
-                sha256(trimmedQuestion),
-                candidates.size(),
-                candidates.stream().map(RetrievalCandidate::score).toList(),
-                gate.score(),
-                gate.high(),
-                gate.low(),
-                gateLogMode,
-                gateLogDecidedBy);
-
         AssistantConversation refreshedConversation = refreshConversation(conversation, trimmedQuestion, now);
-        conversationRepository.update(refreshedConversation);
+        List<AssistantCitation> persistedCitations = citations;
+        List<RetrievalCandidate> persistedCandidates = candidates;
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            messageRepository.insert(userMessage);
+            messageRepository.insert(assistantMessage);
+            citationRepository.insertAll(assistantMessageId, persistedCitations);
+            gateLogRepository.insert(
+                    conversation.conversationId(),
+                    assistantMessageId,
+                    sha256(trimmedQuestion),
+                    persistedCandidates.size(),
+                    persistedCandidates.stream().map(RetrievalCandidate::score).toList(),
+                    gate.score(),
+                    gate.high(),
+                    gate.low(),
+                    gateLogMode,
+                    gateLogDecidedBy);
+            conversationRepository.update(refreshedConversation);
+        });
 
         AssistantChatResponse.Usage usage = STATUS_FAILED.equals(status)
                 ? null
@@ -349,7 +355,7 @@ public class AssistantService {
                 message.role(),
                 message.content(),
                 message.status(),
-                message.answerMode(),
+                "assistant".equals(message.role()) ? message.answerMode() : null,
                 message.modelId(),
                 message.latencyMs(),
                 message.followUpSuggestions(),

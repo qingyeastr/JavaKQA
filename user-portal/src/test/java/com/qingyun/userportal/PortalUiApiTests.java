@@ -1,10 +1,14 @@
 package com.qingyun.userportal;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,9 +37,11 @@ class PortalUiApiTests {
 
     @Test
     void shouldReportAnonymousSessionAndRejectWrongPassword() throws Exception {
-        mockMvc.perform(get("/api/portal/session"))
+        MvcResult anonymous = mockMvc.perform(get("/api/portal/session"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.authenticated").value(false));
+                .andExpect(jsonPath("$.authenticated").value(false))
+                .andReturn();
+        assertNull(anonymous.getRequest().getSession(false));
 
         mockMvc.perform(post("/api/portal/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -46,7 +52,10 @@ class PortalUiApiTests {
 
     @Test
     void shouldLoginReadSessionAndLogout() throws Exception {
+        MockHttpSession preLoginSession = new MockHttpSession();
+        String preLoginSessionId = preLoginSession.getId();
         MvcResult login = mockMvc.perform(post("/api/portal/login")
+                        .session(preLoginSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"student01\",\"password\":\"123456\"}"))
                 .andExpect(status().isOk())
@@ -54,6 +63,7 @@ class PortalUiApiTests {
                 .andExpect(jsonPath("$.username").value("student01"))
                 .andReturn();
         MockHttpSession session = (MockHttpSession) login.getRequest().getSession(false);
+        assertNotEquals(preLoginSessionId, session.getId());
 
         mockMvc.perform(get("/api/portal/session").session(session))
                 .andExpect(status().isOk())
@@ -68,7 +78,7 @@ class PortalUiApiTests {
     void shouldServeVueShellAndRedirectRootToChat() throws Exception {
         mockMvc.perform(get("/ui/qa"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"app\"")));
+                .andExpect(content().string(containsString("id=\"app\"")));
 
         MvcResult login = mockMvc.perform(post("/login")
                         .param("username", "student01")
@@ -78,7 +88,6 @@ class PortalUiApiTests {
         MockHttpSession session = (MockHttpSession) login.getRequest().getSession(false);
         mockMvc.perform(get("/").session(session))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
-                        .redirectedUrl("/ui/qa"));
+                .andExpect(redirectedUrl("/ui/qa"));
     }
 }

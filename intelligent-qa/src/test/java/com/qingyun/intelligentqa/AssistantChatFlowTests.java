@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -20,6 +21,7 @@ import com.qingyun.intelligentqa.llm.ChatModelException;
 import com.qingyun.intelligentqa.llm.ChatModelResult;
 import com.qingyun.intelligentqa.remote.RuntimeConfigClient;
 import com.qingyun.intelligentqa.remote.RuntimeConfigSnapshot;
+import com.qingyun.intelligentqa.retrieval.RetrievalService;
 import com.qingyun.intelligentqa.service.AssistantRuntimeConfigService;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +36,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -69,6 +72,9 @@ class AssistantChatFlowTests {
 
     @MockitoBean
     private ChatModelClient chatModelClient;
+
+    @MockitoSpyBean
+    private RetrievalService retrievalService;
 
     private MockMvc mockMvc;
     private final List<Long> createdDocumentIds = new ArrayList<>();
@@ -174,6 +180,7 @@ class AssistantChatFlowTests {
         mockMvc.perform(get("/api/assistant/conversations/{conversationId}/messages", conversationId)
                         .header(USER_HEADER, user))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages[0].answerMode").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.messages[1].answerMode").value("grounded"))
                 .andExpect(jsonPath("$.messages[1].citations[0].index").value(1))
                 .andExpect(jsonPath("$.messages[1].citations[0].documentTitle").value(title));
@@ -371,6 +378,32 @@ class AssistantChatFlowTests {
                 "select count(1) from qa_message where conversation_id = ?", Integer.class, conversationId));
         assertEquals(1, jdbcTemplate.queryForObject(
                 "select count(1) from qa_gate_log where conversation_id = ?", Integer.class, conversationId));
+    }
+
+    @Test
+    void shouldFallbackToGeneralWhenRetrievalFails() throws Exception {
+        doThrow(new RuntimeException("database unavailable"))
+                .when(retrievalService).searchByKeyword(anyString());
+        when(chatModelClient.complete(anyString(), anyString()))
+                .thenReturn(new ChatModelResult("通用回答", 11, 7, "deepseek-flash"));
+
+        MvcResult result = postChat(uniqueUser(), "检索失败" + uniqueSuffix());
+        String body = result.getResponse().getContentAsString();
+
+        assertEquals("SUCCESS", JsonPath.read(body, "$.status"));
+        assertEquals("通用回答", JsonPath.read(body, "$.answer"));
+        assertEquals("general", JsonPath.read(body, "$.answerMode"));
+        assertEquals("fallback", JsonPath.read(body, "$.gate.decidedBy"));
+        assertEquals("RETRIEVAL_UNAVAILABLE", JsonPath.read(body, "$.gate.reason"));
+        assertNull(JsonPath.read(body, "$.gate.score"));
+
+        String conversationId = JsonPath.read(body, "$.conversationId");
+        assertEquals("general", jdbcTemplate.queryForObject(
+                "select mode from qa_gate_log where conversation_id = ?", String.class, conversationId));
+        assertEquals("fallback", jdbcTemplate.queryForObject(
+                "select decided_by from qa_gate_log where conversation_id = ?", String.class, conversationId));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "select recall_count from qa_gate_log where conversation_id = ?", Integer.class, conversationId));
     }
 
     private void setRetrievalConfig(int minRecallCount, double high, double low) {

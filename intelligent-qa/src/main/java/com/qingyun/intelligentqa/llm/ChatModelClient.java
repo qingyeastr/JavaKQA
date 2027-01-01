@@ -2,10 +2,13 @@ package com.qingyun.intelligentqa.llm;
 
 import com.qingyun.intelligentqa.remote.RuntimeConfigSnapshot;
 import com.qingyun.intelligentqa.service.AssistantRuntimeConfigService;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
@@ -73,7 +76,9 @@ public class ChatModelClient {
         } catch (RestClientResponseException exception) {
             throw mapHttpError(exception.getStatusCode().value());
         } catch (ResourceAccessException exception) {
-            throw new ChatModelException("MODEL_TIMEOUT", "模型响应超时，请稍后重试");
+            throw isTimeout(exception)
+                    ? new ChatModelException("MODEL_TIMEOUT", "模型响应超时，请稍后重试")
+                    : new ChatModelException("MODEL_ERROR", "模型暂时不可用，请稍后重试");
         } catch (RestClientException exception) {
             throw new ChatModelException("MODEL_ERROR", "模型暂时不可用，请稍后重试");
         }
@@ -105,7 +110,18 @@ public class ChatModelClient {
                 modelId);
     }
 
-    private ChatModelException mapHttpError(int status) {
+    static boolean isTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SocketTimeoutException
+                    || cause instanceof HttpTimeoutException
+                    || cause instanceof TimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static ChatModelException mapHttpError(int status) {
         if (status == 401 || status == 403) {
             return new ChatModelException("MODEL_AUTH_FAILED", "模型配置无效，请联系管理员");
         }

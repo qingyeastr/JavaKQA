@@ -5,6 +5,7 @@ import com.qingyun.userportal.api.portal.PortalSessionResponse;
 import com.qingyun.userportal.service.PortalAuthService;
 import com.qingyun.userportal.web.PortalSessionConstants;
 import com.qingyun.userportal.web.PortalUserSession;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import java.util.Map;
@@ -28,8 +29,9 @@ public class PortalAuthApiController {
     }
 
     @GetMapping("/session")
-    public PortalSessionResponse session(HttpSession session) {
-        Object value = session.getAttribute(PortalSessionConstants.PORTAL_USER);
+    public PortalSessionResponse session(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        Object value = session == null ? null : session.getAttribute(PortalSessionConstants.PORTAL_USER);
         if (value instanceof PortalUserSession portalUser) {
             return new PortalSessionResponse(true, portalUser.username(), portalUser.displayName());
         }
@@ -37,21 +39,26 @@ public class PortalAuthApiController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@Valid @RequestBody PortalLoginRequest request, HttpSession session) {
+    public ResponseEntity<?> login(@Valid @RequestBody PortalLoginRequest request, HttpServletRequest servletRequest) {
         Optional<PortalUserSession> portalUser = portalAuthService.authenticate(
                 request.username(), request.password());
         if (portalUser.isEmpty()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("message", "用户名或密码不正确"));
         }
+        HttpSession session = servletRequest.getSession(true);
+        servletRequest.changeSessionId();
         session.setAttribute(PortalSessionConstants.PORTAL_USER, portalUser.get());
         return ResponseEntity.ok(new PortalSessionResponse(
                 true, portalUser.get().username(), portalUser.get().displayName()));
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(HttpSession session) {
-        session.invalidate();
+    public ResponseEntity<Void> logout(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session != null) {
+            session.invalidate();
+        }
         return ResponseEntity.noContent().build();
     }
 }
