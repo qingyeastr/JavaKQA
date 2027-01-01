@@ -6,7 +6,7 @@ JavaKQA 是一个面向 Java 后端技术生态的智能问答助手系统，项
 
 本系统聚焦 Spring Boot、Spring Framework、MyBatis、RocketMQ、Redis、MySQL 等常见后端技术，围绕“文档采集与切片、知识检索、智能问答、会话管理、反馈优化、数据分析、系统配置”七大模块完成整体设计与实现。
 
-当前仓库已完成 Spring Boot 多模块骨架搭建，后台管理与普通用户前台原型可独立启动；配置单轨、问答持久化、知识库上传/切片和知识库管理页已可用，关键词召回已实现，检索链路与 RAG 问答能力将按 README 中的设计逐步落地。
+当前仓库已完成 Spring Boot 多模块骨架搭建，后台管理与普通用户前台可独立启动；配置单轨、问答持久化、知识库上传/切片和知识库管理页已可用，关键词召回与单轮问答主链（阈值门 → DeepSeek → 引用解析 → 落库）已实现，用户前台 Vue 对话壳层（M1–M2）已上线；语义 / 混合检索、多轮对话与前台剩余页面仍按 README 中的设计逐步落地。
 
 > **本轮范围基线（2026-12-21）**：本轮范围、必做、后补和明确不做以 [需求基线与待办清单](document/需求基线与待办清单.md) 及已接受 ADR 为准。最新详细设计包含后续增强，不能把未进入本轮验收的内容写成已完成。
 
@@ -161,9 +161,13 @@ JavaKQA 是一个面向 Java 后端技术生态的智能问答助手系统，项
 >
 > 2026-12-30 已补上**知识库上传与切片**：管理端 `/knowledge` 支持上传 `.md` / `.txt`、查看切片、重建索引、软删；intelligent-qa 提供 `/api/admin/kb/**` 并写入 `kb_document` / `kb_chunk` / `kb_ingest_task`。详见 [2026-12-30 实施记录](document/实施记录/2026-12-30-知识库上传与切片.md)。
 >
-> 2026-12-31 已完成**关键词召回**：`intelligent-qa` 的 `RetrievalService.searchByKeyword` 基于 `pg_trgm` 返回带 0–1 分数的候选片段；尚未接入聊天，聊天仍返回占位答案。详见 [2026-12-31 实施记录](document/实施记录/2026-12-31-关键词召回.md)。
+> 2026-12-31 已完成**关键词召回**：`intelligent-qa` 的 `RetrievalService.searchByKeyword` 基于 `pg_trgm` 返回带 0–1 分数的候选片段。详见 [2026-12-31 实施记录](document/实施记录/2026-12-31-关键词召回.md)。
 >
-> 当前整体进度、逐项对照和下一步见 [开发进度归档](document/开发进度归档.md)（2026-12-31）。
+> 2026-12-31 已完成**问答主链接入（关键词阶段）**：`AssistantService.chat` 走检索 → 阈值门 → Prompt → DeepSeek → 引用解析 → `qa_gate_log`，不再返回 `PENDING_IMPLEMENTATION` 占位；响应增加 `answerMode`、`gate`、`usage`、`latency`、`error`，user-portal 展示模式、引用、模型 / 耗时。详见 [2026-12-31 问答主链接入记录](document/实施记录/2026-12-31-问答主链接入.md)。
+>
+> 2027-01-01 已上线 **Vue 用户前台对话壳层**（`user-portal-ui/`）：新入口 `http://localhost:8081/ui/login` → `/ui/qa`，左侧历史会话，左下角用户菜单含设置 / 退出登录，设置弹窗收纳「我的使用情况 / 我的反馈 / 知识库浏览」等用户入口（未接入部分明确标注）；旧 Thymeleaf 页面暂留。详见 [2027-01-01 实施记录](document/实施记录/2027-01-01-用户前台对话式壳层.md)。
+>
+> 当前整体进度、逐项对照和下一步见 [开发进度归档](document/开发进度归档.md)（2027-01-01）。
 
 当前仓库已具备以下基础：
 
@@ -212,15 +216,25 @@ java -jar intelligent-qa/target/intelligent-qa-0.0.1-SNAPSHOT.jar
 java -jar user-portal/target/user-portal-0.0.1-SNAPSHOT.jar
 ```
 
+用户前台源码位于 `user-portal-ui/`（Vue 3 + Vite）；构建产物输出到 `user-portal/src/main/resources/static/ui/`，
+所以首次运行前或改过前台源码后先执行：
+
+```bash
+cd user-portal-ui
+npm install
+npm run build
+```
+
 启动后在本地浏览器访问：
 
 ```text
 后台管理员入口：http://localhost:8080/login
-普通用户前台入口：http://localhost:8081/login
+普通用户前台入口：http://localhost:8081/ui/login
 问答服务：http://localhost:8082
 ```
 
-两个登录页右上角均保留跳转按钮，可在前台与后台之间切换。
+旧 Thymeleaf 页面仍暂时保留：`http://localhost:8081/login`（旧登录页）、`/analytics` 等；
+新前台不再使用旧的顶部模块导航。
 
 或执行测试：
 
@@ -239,6 +253,7 @@ java -jar user-portal/target/user-portal-0.0.1-SNAPSHOT.jar
 - [document/代码规范.md](document/代码规范.md)：Java / Spring / SQL / 前端 / 测试 / 安全约定。
 - [document/规范参考来源.md](document/规范参考来源.md)：修订规范时参考的公开资料。
 - [document/specs/README.md](document/specs/README.md)：功能规格（SDD-lite）的规则、模板与索引。
+- [document/发布前清理清单.md](document/发布前清理清单.md)：对外发布前要清理的演示态、占位文案与默认凭据。
 
 > 除非用户明确确认方案，否则不得改动文件；提交、推送、删除数据需要单独授权（详见《开发规范》§1）。
 

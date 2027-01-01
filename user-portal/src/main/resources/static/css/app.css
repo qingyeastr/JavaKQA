@@ -1409,6 +1409,35 @@ th {
 	color: var(--text);
 }
 
+.qa-message-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--muted);
+}
+
+.qa-mode-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 3px 10px;
+	border-radius: 999px;
+	background: rgba(20, 99, 86, 0.1);
+	color: var(--accent-strong);
+	font-weight: 700;
+}
+
+.qa-mode-chip.is-general {
+	background: rgba(210, 160, 40, 0.16);
+	color: #7a5a0d;
+}
+
+.qa-mode-chip.is-refused {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
 .qa-citation-card {
 	padding: 12px 14px;
 	border-radius: 16px;

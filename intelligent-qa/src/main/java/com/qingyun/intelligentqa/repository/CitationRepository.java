@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 public class CitationRepository {
 
     private static final RowMapper<AssistantCitation> ROW_MAPPER = (resultSet, rowNum) -> new AssistantCitation(
+            citationIndex(resultSet, rowNum),
             resultSet.getObject("document_id", Long.class),
             resultSet.getObject("chunk_id", Long.class),
             resultSet.getString("document_title"),
@@ -34,8 +35,7 @@ public class CitationRepository {
                                         snippet, source_url, score, citation_index)
                 values (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
-        for (int index = 0; index < citations.size(); index++) {
-            AssistantCitation citation = citations.get(index);
+        for (AssistantCitation citation : citations) {
             jdbcTemplate.update(sql,
                     messageId,
                     citation.documentId(),
@@ -45,13 +45,14 @@ public class CitationRepository {
                     citation.snippet(),
                     citation.sourceUrl(),
                     citation.score(),
-                    index + 1);
+                    citation.index());
         }
     }
 
     public List<AssistantCitation> findByMessageId(String messageId) {
         String sql = """
-                select document_id, chunk_id, document_title, section_title, snippet, source_url, score
+                select citation_index, document_id, chunk_id, document_title, section_title,
+                       snippet, source_url, score
                 from qa_citation
                 where message_id = ?
                 order by citation_index asc nulls last, id asc
@@ -61,5 +62,10 @@ public class CitationRepository {
 
     private static double score(BigDecimal value) {
         return value == null ? 0.0 : value.doubleValue();
+    }
+
+    private static int citationIndex(java.sql.ResultSet resultSet, int rowNum) throws java.sql.SQLException {
+        Integer value = resultSet.getObject("citation_index", Integer.class);
+        return value == null ? rowNum + 1 : value;
     }
 }

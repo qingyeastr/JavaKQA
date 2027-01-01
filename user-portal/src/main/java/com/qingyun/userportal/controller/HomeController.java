@@ -21,9 +21,8 @@ public class HomeController {
             new PortalModule("settings", "系统配置", "运行参数", "展示与前台体验相关的模型、检索和界面策略信息。"));
 
     @GetMapping("/")
-    public String overview(Model model) {
-        preparePage(model, MODULES.get(0));
-        return "portal";
+    public String overview() {
+        return "redirect:/ui/qa";
     }
 
     @GetMapping("/{moduleKey}")
@@ -33,6 +32,9 @@ public class HomeController {
                 .findFirst();
         if (targetModule.isEmpty()) {
             return "redirect:/";
+        }
+        if ("qa".equals(moduleKey)) {
+            return "redirect:/ui/qa";
         }
         preparePage(model, targetModule.get());
         return "portal";

@@ -1,6 +1,7 @@
 package com.qingyun.intelligentqa.api.assistant;
 
 public record AssistantCitationResponse(
+        int index,
         Long documentId,
         Long chunkId,
         String documentTitle,

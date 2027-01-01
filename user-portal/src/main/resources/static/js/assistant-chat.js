@@ -201,9 +201,15 @@
 			});
 			elements.input.value = '';
 			state.currentConversationId = response.conversationId;
-			setComposerStatus('接口已返回占位答案，可继续追问。', false);
+			if (response.status === 'FAILED') {
+				setComposerStatus((response.error && response.error.message) || '回答生成失败，请稍后重试。', true);
+			} else if (response.status === 'REFUSED') {
+				setComposerStatus('该问题不在 Java 后端技术范围内，已按固定文案拒答。', false);
+			} else {
+				setComposerStatus(`回答已生成（${formatAnswerMode(response.answerMode)}），可继续追问。`, false);
+			}
 			await loadConversations();
-			setCurrentStatus(response.status, false);
+			setCurrentStatus(response.status || 'SUCCESS', response.status === 'FAILED');
 		} catch (error) {
 			setComposerStatus(error.message, true);
 		} finally {
@@ -272,13 +278,16 @@
 			const citations = !isUser && Array.isArray(message.citations) && message.citations.length
 				? `
 					<div class="qa-citation-list">
-						${message.citations.map((citation, index) => `
+						${message.citations.map((citation, index) => {
+							const citationIndex = Number.isInteger(citation.index) ? citation.index : index + 1;
+							return `
 							<div class="qa-citation-card">
-								<strong>引用 ${String(index + 1).padStart(2, '0')}</strong>
+								<strong>引用 ${String(citationIndex).padStart(2, '0')}</strong>
 								<span>${escapeHtml(citation.documentTitle || '')}</span>
 								<p>${escapeHtml(citation.snippet || '')}</p>
 							</div>
-						`).join('')}
+						`;
+						}).join('')}
 					</div>
 				`
 				: '';
@@ -298,6 +307,7 @@
 						<span>${escapeHtml(formatClock(message.createdAt))}</span>
 					</div>
 					<div class="qa-message-body">${escapeHtml(message.content || '')}</div>
+					${!isUser ? renderMessageMeta(message) : ''}
 					${citations}
 					${suggestions}
 				</article>
@@ -329,6 +339,37 @@
 	function setCurrentStatus(message, isError) {
 		elements.currentStatus.textContent = message;
 		elements.currentStatus.classList.toggle('is-error', Boolean(isError));
+	}
+
+	function renderMessageMeta(message) {
+		if (!message.answerMode) {
+			return '';
+		}
+		const parts = [
+			`<span class="qa-mode-chip is-${escapeHtml(message.answerMode)}">${escapeHtml(formatAnswerMode(message.answerMode))}</span>`,
+		];
+		if (message.modelId) {
+			parts.push(`<span>模型 ${escapeHtml(message.modelId)}</span>`);
+		}
+		if (typeof message.latencyMs === 'number') {
+			parts.push(`<span>耗时 ${message.latencyMs} ms</span>`);
+		}
+		return `<div class="qa-message-meta">${parts.join('')}</div>`;
+	}
+
+	function formatAnswerMode(mode) {
+		switch (mode) {
+			case 'grounded':
+				return 'grounded · 文档依据';
+			case 'hybrid':
+				return 'hybrid · 混合回答';
+			case 'general':
+				return 'general · 未引用知识库';
+			case 'refused':
+				return 'refused · 领域外拒答';
+			default:
+				return mode || '';
+		}
 	}
 
 	function setComposerStatus(message, isError) {

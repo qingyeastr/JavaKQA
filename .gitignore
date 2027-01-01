@@ -35,3 +35,8 @@ build/
 
 ### JavaKQA local runtime data ###
 data/
+
+### Frontend dependencies / local build cache ###
+node_modules/
+user-portal-ui/dist/
+user-portal-ui/.vite/

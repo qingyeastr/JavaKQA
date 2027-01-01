@@ -42,11 +42,11 @@ class PortalLoginFlowTests {
     void shouldProtectOverviewWithoutLogin() throws Exception {
         mockMvc.perform(get("/"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/login"));
+                .andExpect(redirectedUrl("/ui/login"));
     }
 
     @Test
-    void shouldLoginAndRenderOverview() throws Exception {
+    void shouldLoginAndRedirectToNewChatShell() throws Exception {
         MvcResult loginResult = mockMvc.perform(post("/login")
                 .param("username", "student01")
                 .param("password", "123456"))
@@ -56,10 +56,8 @@ class PortalLoginFlowTests {
 
         MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
         mockMvc.perform(get("/").session(session))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("智能问答")))
-                .andExpect(content().string(containsString("知识库管理")))
-                .andExpect(content().string(containsString("管理员登录")));
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/ui/qa"));
     }
 
     @Test
@@ -78,7 +76,7 @@ class PortalLoginFlowTests {
     }
 
     @Test
-    void shouldRenderQaModuleAfterLogin() throws Exception {
+    void shouldRedirectOldQaRouteToNewChatShell() throws Exception {
         MvcResult loginResult = mockMvc.perform(post("/login")
                 .param("username", "student01")
                 .param("password", "123456"))
@@ -87,9 +85,7 @@ class PortalLoginFlowTests {
 
         MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
         mockMvc.perform(get("/qa").session(session))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("对话列表")))
-                .andExpect(content().string(containsString("新建对话")))
-                .andExpect(content().string(containsString("独立 intelligent-qa 模块")));
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/ui/qa"));
     }
 }

@@ -17,7 +17,7 @@ public class LoginInterceptor implements HandlerInterceptor {
         if (session != null && session.getAttribute(PortalSessionConstants.PORTAL_USER) != null) {
             return true;
         }
-        response.sendRedirect("/login");
+        response.sendRedirect("/ui/login");
         return false;
     }
 }

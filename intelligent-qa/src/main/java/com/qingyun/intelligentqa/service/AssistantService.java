@@ -12,13 +12,30 @@ import com.qingyun.intelligentqa.api.assistant.AssistantRuntimeConfigResponse;
 import com.qingyun.intelligentqa.domain.AssistantCitation;
 import com.qingyun.intelligentqa.domain.AssistantConversation;
 import com.qingyun.intelligentqa.domain.AssistantMessage;
+import com.qingyun.intelligentqa.llm.AnswerParser;
+import com.qingyun.intelligentqa.llm.ChatModelClient;
+import com.qingyun.intelligentqa.llm.ChatModelException;
+import com.qingyun.intelligentqa.llm.ChatModelResult;
+import com.qingyun.intelligentqa.llm.ParsedAnswer;
+import com.qingyun.intelligentqa.llm.PromptAssembler;
+import com.qingyun.intelligentqa.remote.RuntimeConfigSnapshot;
 import com.qingyun.intelligentqa.repository.CitationRepository;
 import com.qingyun.intelligentqa.repository.ConversationRepository;
+import com.qingyun.intelligentqa.repository.GateLogRepository;
 import com.qingyun.intelligentqa.repository.MessageRepository;
+import com.qingyun.intelligentqa.retrieval.GateDecision;
+import com.qingyun.intelligentqa.retrieval.RetrievalCandidate;
+import com.qingyun.intelligentqa.retrieval.RetrievalService;
+import com.qingyun.intelligentqa.retrieval.ThresholdRetrievalGate;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,25 +45,47 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class AssistantService {
 
+    private static final Logger log = LoggerFactory.getLogger(AssistantService.class);
+
     private static final String DEFAULT_USER = "anonymous";
     private static final String DEFAULT_TITLE = "新对话";
     private static final String ACTIVE_STATUS = "ACTIVE";
-    private static final String PLACEHOLDER_STATUS = "PENDING_IMPLEMENTATION";
+    private static final String STATUS_SUCCESS = "SUCCESS";
+    private static final String STATUS_REFUSED = "REFUSED";
+    private static final String STATUS_FAILED = "FAILED";
 
     private final AssistantRuntimeConfigService runtimeConfigService;
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
     private final CitationRepository citationRepository;
+    private final RetrievalService retrievalService;
+    private final ThresholdRetrievalGate retrievalGate;
+    private final PromptAssembler promptAssembler;
+    private final AnswerParser answerParser;
+    private final ChatModelClient chatModelClient;
+    private final GateLogRepository gateLogRepository;
 
     public AssistantService(
             AssistantRuntimeConfigService runtimeConfigService,
             ConversationRepository conversationRepository,
             MessageRepository messageRepository,
-            CitationRepository citationRepository) {
+            CitationRepository citationRepository,
+            RetrievalService retrievalService,
+            ThresholdRetrievalGate retrievalGate,
+            PromptAssembler promptAssembler,
+            AnswerParser answerParser,
+            ChatModelClient chatModelClient,
+            GateLogRepository gateLogRepository) {
         this.runtimeConfigService = runtimeConfigService;
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.citationRepository = citationRepository;
+        this.retrievalService = retrievalService;
+        this.retrievalGate = retrievalGate;
+        this.promptAssembler = promptAssembler;
+        this.answerParser = answerParser;
+        this.chatModelClient = chatModelClient;
+        this.gateLogRepository = gateLogRepository;
     }
 
     public AssistantConversationCreatedResponse createConversation(String userId) {
@@ -86,60 +125,163 @@ public class AssistantService {
 
     @Transactional
     public AssistantChatResponse chat(String userId, AssistantChatRequest request) {
+        long totalStart = System.nanoTime();
         String normalizedUserId = normalizeUserId(userId);
         AssistantConversation conversation = StringUtils.hasText(request.conversationId())
                 ? requireConversation(normalizedUserId, request.conversationId())
                 : createConversationRecord(normalizedUserId);
 
-        AssistantRuntimeConfigResponse runtimeConfig = runtimeConfigService.getRuntimeConfig();
+        RuntimeConfigSnapshot snapshot = runtimeConfigService.getSnapshot();
+        RuntimeConfigSnapshot.RetrievalConfig retrievalConfig = snapshot.retrieval();
         String trimmedQuestion = request.message().trim();
-        LocalDateTime now = LocalDateTime.now();
 
+        long retrievalStart = System.nanoTime();
+        List<RetrievalCandidate> candidates = List.of();
+        String fallbackReason = null;
+        try {
+            candidates = retrievalService.searchByKeyword(trimmedQuestion);
+        } catch (RuntimeException exception) {
+            // 检索异常时按设计降级 general；完整异常只记类型，不记录用户问题。
+            log.warn("关键词召回失败，降级 general: {}", exception.getClass().getSimpleName());
+            fallbackReason = "RETRIEVAL_UNAVAILABLE";
+        }
+        long retrievalMs = elapsedMs(retrievalStart);
+
+        long gateStart = System.nanoTime();
+        GateDecision gate = fallbackReason == null
+                ? retrievalGate.decide(candidates, retrievalConfig)
+                : new GateDecision("general", null, retrievalConfig.gateHighThreshold(),
+                        retrievalConfig.gateLowThreshold(), "fallback", fallbackReason);
+        long gateMs = elapsedMs(gateStart);
+
+        String answerMode = gate.mode();
+        String gateReason = gate.reason();
+        String decidedBy = gate.decidedBy();
+        String answer = "";
+        String status = STATUS_SUCCESS;
+        List<AssistantCitation> citations = List.of();
+        Integer inputTokens = null;
+        Integer outputTokens = null;
+        String modelId = snapshot.model().modelId();
+        AssistantChatResponse.ErrorDetail error = null;
+
+        long generationStart = System.nanoTime();
+        try {
+            String systemPrompt = promptAssembler.buildSystemPrompt(snapshot.prompt(), answerMode, candidates);
+            ChatModelResult modelResult = chatModelClient.complete(systemPrompt, trimmedQuestion);
+            if (StringUtils.hasText(modelResult.modelId())) {
+                modelId = modelResult.modelId();
+            }
+            inputTokens = modelResult.inputTokens();
+            outputTokens = modelResult.outputTokens();
+            String rawAnswer = modelResult.content();
+
+            if ("general".equals(answerMode) && answerParser.isRefused(rawAnswer)) {
+                answerMode = "refused";
+                status = STATUS_REFUSED;
+                gateReason = "DOMAIN_REFUSED";
+                decidedBy = "model";
+                answer = snapshot.prompt().refusedTemplate();
+            } else {
+                int validChunkCount = "general".equals(answerMode) ? 0 : candidates.size();
+                ParsedAnswer parsed = answerParser.parse(rawAnswer, validChunkCount);
+                answer = parsed.content();
+                citations = buildCitations(candidates, parsed.usedIndexes());
+                if ("grounded".equals(answerMode) && parsed.usedIndexes().isEmpty()) {
+                    answerMode = "hybrid";
+                    gateReason = "CITATION_MISSING";
+                    citations = List.of();
+                }
+            }
+        } catch (ChatModelException exception) {
+            status = STATUS_FAILED;
+            answer = "";
+            error = new AssistantChatResponse.ErrorDetail(exception.code(), exception.getMessage());
+            inputTokens = null;
+            outputTokens = null;
+        }
+        long generationMs = elapsedMs(generationStart);
+        long totalMs = elapsedMs(totalStart);
+
+        LocalDateTime now = LocalDateTime.now();
+        String userMessageId = UUID.randomUUID().toString();
+        String assistantMessageId = UUID.randomUUID().toString();
+        String storedAssistantContent = STATUS_FAILED.equals(status) && error != null ? error.message() : answer;
         AssistantMessage userMessage = new AssistantMessage(
-                UUID.randomUUID().toString(),
+                userMessageId,
                 conversation.conversationId(),
                 "user",
                 trimmedQuestion,
-                "SUCCESS",
+                STATUS_SUCCESS,
+                answerMode,
+                null,
+                null,
+                null,
+                null,
+                null,
                 null,
                 null,
                 List.of(),
                 List.of(),
                 now);
-        messageRepository.insert(userMessage);
-
-        List<AssistantCitation> citations = buildCitations(trimmedQuestion);
-        List<String> suggestions = buildSuggestions(trimmedQuestion);
-        int latencyMs = 180 + Math.min(720, trimmedQuestion.length() * 12);
-        String answer = buildPlaceholderAnswer(trimmedQuestion, citations);
-
         AssistantMessage assistantMessage = new AssistantMessage(
-                UUID.randomUUID().toString(),
+                assistantMessageId,
                 conversation.conversationId(),
                 "assistant",
-                answer,
-                PLACEHOLDER_STATUS,
-                runtimeConfig.model().modelId(),
-                latencyMs,
-                suggestions,
+                storedAssistantContent,
+                status,
+                answerMode,
+                gate.score(),
+                gateReason,
+                decidedBy,
+                inputTokens,
+                outputTokens,
+                modelId,
+                (int) Math.min(Integer.MAX_VALUE, totalMs),
+                List.of(),
                 citations,
-                LocalDateTime.now());
+                now);
+        messageRepository.insert(userMessage);
         messageRepository.insert(assistantMessage);
-        citationRepository.insertAll(assistantMessage.messageId(), citations);
+        citationRepository.insertAll(assistantMessageId, citations);
 
-        AssistantConversation refreshedConversation = refreshConversation(conversation, trimmedQuestion,
-                assistantMessage.createdAt());
+        String gateLogMode = "refused".equals(answerMode) ? "refused" : gate.mode();
+        String gateLogDecidedBy = "refused".equals(answerMode) ? "model" : gate.decidedBy();
+        gateLogRepository.insert(
+                conversation.conversationId(),
+                assistantMessageId,
+                sha256(trimmedQuestion),
+                candidates.size(),
+                candidates.stream().map(RetrievalCandidate::score).toList(),
+                gate.score(),
+                gate.high(),
+                gate.low(),
+                gateLogMode,
+                gateLogDecidedBy);
+
+        AssistantConversation refreshedConversation = refreshConversation(conversation, trimmedQuestion, now);
         conversationRepository.update(refreshedConversation);
 
+        AssistantChatResponse.Usage usage = STATUS_FAILED.equals(status)
+                ? null
+                : new AssistantChatResponse.Usage(
+                        inputTokens == null ? 0 : inputTokens,
+                        outputTokens == null ? 0 : outputTokens);
         return new AssistantChatResponse(
                 refreshedConversation.conversationId(),
-                userMessage.messageId(),
-                assistantMessage.messageId(),
-                PLACEHOLDER_STATUS,
-                assistantMessage.content(),
+                userMessageId,
+                assistantMessageId,
+                answerMode,
+                status,
+                answer,
                 citations.stream().map(this::toCitationResponse).toList(),
-                suggestions,
-                assistantMessage.createdAt());
+                List.of(),
+                new AssistantChatResponse.Gate(gate.score(), gate.high(), gate.low(), decidedBy, gateReason),
+                usage,
+                modelId,
+                new AssistantChatResponse.Latency(retrievalMs, gateMs, generationMs, totalMs),
+                assistantMessage.createdAt(),
+                error);
     }
 
     public AssistantRuntimeConfigResponse runtimeConfig() {
@@ -207,6 +349,7 @@ public class AssistantService {
                 message.role(),
                 message.content(),
                 message.status(),
+                message.answerMode(),
                 message.modelId(),
                 message.latencyMs(),
                 message.followUpSuggestions(),
@@ -218,6 +361,7 @@ public class AssistantService {
 
     private AssistantCitationResponse toCitationResponse(AssistantCitation citation) {
         return new AssistantCitationResponse(
+                citation.index(),
                 citation.documentId(),
                 citation.chunkId(),
                 citation.documentTitle(),
@@ -225,6 +369,26 @@ public class AssistantService {
                 citation.snippet(),
                 citation.sourceUrl(),
                 citation.score());
+    }
+
+    private List<AssistantCitation> buildCitations(
+            List<RetrievalCandidate> candidates,
+            List<Integer> usedIndexes) {
+        return usedIndexes.stream()
+                .sorted()
+                .map(index -> {
+                    RetrievalCandidate candidate = candidates.get(index - 1);
+                    return new AssistantCitation(
+                            index,
+                            candidate.documentId(),
+                            candidate.chunkId(),
+                            candidate.documentTitle(),
+                            candidate.sectionTitle(),
+                            candidate.content(),
+                            candidate.sourceUrl(),
+                            candidate.score());
+                })
+                .toList();
     }
 
     private String normalizeUserId(String userId) {
@@ -235,97 +399,17 @@ public class AssistantService {
         return abbreviate(question.replaceAll("\\s+", " "), 18);
     }
 
-    private String buildPlaceholderAnswer(String question, List<AssistantCitation> citations) {
-        String sourceSummary = citations.stream()
-                .map(AssistantCitation::documentTitle)
-                .distinct()
-                .reduce((left, right) -> left + "、" + right)
-                .orElse("当前知识库占位内容");
-        return "这是 intelligent-qa 第一版的占位回答。系统已经完成会话创建、消息保存和接口编排，当前收到的问题是“"
-                + question
-                + "”。后续会在这里接入真实检索、重排和模型生成链路。当前建议优先参考 “"
-                + sourceSummary
-                + "” 相关文档片段继续完善答案。";
+    private static long elapsedMs(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000L;
     }
 
-    private List<AssistantCitation> buildCitations(String question) {
-        String normalizedQuestion = question.toLowerCase(Locale.ROOT);
-        if (normalizedQuestion.contains("spring boot") || normalizedQuestion.contains("自动配置")) {
-            return List.of(
-                    new AssistantCitation(
-                            1001L,
-                            9001L,
-                            "Spring Boot Reference Documentation",
-                            "Auto-configuration",
-                            "Spring Boot 会基于自动配置清单和条件注解决定是否注册 Bean。",
-                            "https://docs.spring.io/spring-boot/reference/features/developing-auto-configuration.html",
-                            0.96),
-                    new AssistantCitation(
-                            1002L,
-                            9002L,
-                            "Spring Framework Reference",
-                            "Bean Definition Profiles and Conditions",
-                            "条件装配通常依赖类路径、配置属性和上下文中已有 Bean。",
-                            "https://docs.spring.io/spring-framework/reference/core/beans/environment.html",
-                            0.89));
+    private static String sha256(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("JVM 不支持 SHA-256", exception);
         }
-        if (normalizedQuestion.contains("mybatis") || normalizedQuestion.contains("resultmap")) {
-            return List.of(
-                    new AssistantCitation(
-                            2001L,
-                            9101L,
-                            "MyBatis User Guide",
-                            "Result Maps",
-                            "ResultMap 用于把查询结果映射到复杂对象结构，适合处理一对多和嵌套对象。",
-                            "https://mybatis.org/mybatis-3/sqlmap-xml.html#Result_Maps",
-                            0.93));
-        }
-        if (normalizedQuestion.contains("redis") || normalizedQuestion.contains("哨兵")
-                || normalizedQuestion.contains("集群")) {
-            return List.of(
-                    new AssistantCitation(
-                            3001L,
-                            9201L,
-                            "Redis Documentation",
-                            "Redis Sentinel",
-                            "Sentinel 更偏向高可用治理，而 Redis Cluster 同时解决水平扩展与分片问题。",
-                            "https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/",
-                            0.91),
-                    new AssistantCitation(
-                            3002L,
-                            9202L,
-                            "Redis Documentation",
-                            "Redis Cluster Specification",
-                            "Cluster 通过 hash slot 管理分片，并要求客户端具备重定向处理能力。",
-                            "https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/",
-                            0.87));
-        }
-        return List.of(
-                new AssistantCitation(
-                        4001L,
-                        9301L,
-                        "JavaKQA Placeholder Knowledge",
-                        "Question Routing",
-                        "第一版目前使用占位知识片段，重点验证会话流、引用结构和模块拆分。",
-                        "https://example.com/javakqa/placeholder",
-                        0.78));
-    }
-
-    private List<String> buildSuggestions(String question) {
-        String normalizedQuestion = question.toLowerCase(Locale.ROOT);
-        if (normalizedQuestion.contains("自动配置") || normalizedQuestion.contains("spring boot")) {
-            return List.of(
-                    "继续追问：AutoConfiguration.imports 是如何被加载的？",
-                    "继续追问：@ConditionalOnClass 和 @ConditionalOnMissingBean 有什么区别？");
-        }
-        if (normalizedQuestion.contains("事务") || normalizedQuestion.contains("transaction")) {
-            return List.of(
-                    "继续追问：REQUIRES_NEW 和 NESTED 的差异是什么？",
-                    "继续追问：事务为什么会在同类方法调用时失效？");
-        }
-        return List.of(
-                "继续追问：这类问题在真实 RAG 链路里会如何检索上下文？",
-                "继续追问：如果要展示引用来源，前台应优先呈现哪些字段？");
     }
 
     private String abbreviate(String text, int maxLength) {

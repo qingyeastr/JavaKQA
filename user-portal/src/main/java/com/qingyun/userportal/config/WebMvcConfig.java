@@ -19,7 +19,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(loginInterceptor)
                 .addPathPatterns("/**")
-                .excludePathPatterns("/login", "/logout", "/error", "/css/**", "/js/**", "/favicon.ico");
+                .excludePathPatterns("/login", "/logout", "/error", "/css/**", "/js/**", "/favicon.ico",
+                        "/ui", "/ui/**", "/api/portal/**");
     }
 
     @Override

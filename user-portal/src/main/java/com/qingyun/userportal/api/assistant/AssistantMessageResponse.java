@@ -8,6 +8,7 @@ public record AssistantMessageResponse(
         String role,
         String content,
         String status,
+        String answerMode,
         String modelId,
         Integer latencyMs,
         List<String> followUpSuggestions,

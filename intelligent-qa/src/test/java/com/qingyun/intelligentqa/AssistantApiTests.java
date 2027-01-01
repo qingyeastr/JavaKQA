@@ -1,8 +1,9 @@
 package com.qingyun.intelligentqa;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.qingyun.intelligentqa.llm.ChatModelClient;
+import com.qingyun.intelligentqa.llm.ChatModelResult;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -35,6 +39,9 @@ class AssistantApiTests {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @MockitoBean
+    private ChatModelClient chatModelClient;
 
     private MockMvc mockMvc;
 
@@ -81,8 +88,11 @@ class AssistantApiTests {
     }
 
     @Test
-    void shouldPersistChatMessagesCitationsAndSuggestions() throws Exception {
+    void shouldPersistGeneralChatMessagesAndGateLog() throws Exception {
         String user = uniqueUser();
+        when(chatModelClient.complete(anyString(), anyString()))
+                .thenReturn(new ChatModelResult(
+                        "这是通用回答。\n⚠️ 以上内容未引用知识库文档，仅供参考。", 77, 11, "deepseek-flash"));
         MvcResult result = mockMvc.perform(post("/api/assistant/chat")
                         .header(USER_HEADER, user)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -93,9 +103,15 @@ class AssistantApiTests {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conversationId").exists())
-                .andExpect(jsonPath("$.status").value("PENDING_IMPLEMENTATION"))
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.answerMode").value("general"))
+                .andExpect(jsonPath("$.answer").value(containsString("未引用知识库")))
+                .andExpect(jsonPath("$.citations").isEmpty())
+                .andExpect(jsonPath("$.followUpSuggestions").isEmpty())
+                .andExpect(jsonPath("$.gate.reason").value("NO_CANDIDATE"))
+                .andExpect(jsonPath("$.usage.inputTokens").value(77))
+                .andExpect(jsonPath("$.usage.outputTokens").value(11))
                 .andExpect(jsonPath("$.runtimeConfig").doesNotExist())
-                .andExpect(jsonPath("$.citations[0].documentTitle").exists())
                 .andReturn();
 
         String conversationId = JsonPath.read(result.getResponse().getContentAsString(), "$.conversationId");
@@ -106,20 +122,22 @@ class AssistantApiTests {
                 .andExpect(jsonPath("$.conversationId").value(conversationId))
                 .andExpect(jsonPath("$.messages[0].role").value("user"))
                 .andExpect(jsonPath("$.messages[1].role").value("assistant"))
-                .andExpect(jsonPath("$.messages[1].followUpSuggestions[0]").exists())
-                .andExpect(jsonPath("$.messages[1].citations[0].sourceUrl").exists());
+                .andExpect(jsonPath("$.messages[1].answerMode").value("general"))
+                .andExpect(jsonPath("$.messages[1].followUpSuggestions").isEmpty())
+                .andExpect(jsonPath("$.messages[1].citations").isEmpty());
 
         Integer messageCount = jdbcTemplate.queryForObject(
                 "select count(1) from qa_message where conversation_id = ? and deleted_at is null",
                 Integer.class, conversationId);
-        Integer citationCount = jdbcTemplate.queryForObject("""
-                        select count(1) from qa_citation c
-                        join qa_message m on m.message_id = c.message_id
-                        where m.conversation_id = ? and m.role = 'assistant'
-                        """, Integer.class, conversationId);
+        String assistantMessageId = JsonPath.read(result.getResponse().getContentAsString(), "$.assistantMessageId");
+        Integer citationCount = jdbcTemplate.queryForObject(
+                "select count(1) from qa_citation where message_id = ?", Integer.class,
+                assistantMessageId);
         assertEquals(2, messageCount);
-        assertNotNull(citationCount);
-        assertTrue(citationCount > 0);
+        assertEquals(0, citationCount);
+        Integer gateLogCount = jdbcTemplate.queryForObject(
+                "select count(1) from qa_gate_log where conversation_id = ?", Integer.class, conversationId);
+        assertEquals(1, gateLogCount);
 
         mockMvc.perform(get("/api/assistant/conversations/{conversationId}/messages", conversationId)
                         .header(USER_HEADER, uniqueUser()))

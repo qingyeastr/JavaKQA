@@ -1,6 +1,9 @@
 package com.qingyun.intelligentqa.repository;
 
 import com.qingyun.intelligentqa.domain.AssistantMessage;
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
@@ -23,6 +26,12 @@ public class MessageRepository {
                 resultSet.getString("role"),
                 resultSet.getString("content"),
                 resultSet.getString("status"),
+                resultSet.getString("answer_mode"),
+                gateScore(resultSet),
+                resultSet.getString("gate_reason"),
+                resultSet.getString("decided_by"),
+                resultSet.getObject("input_tokens", Integer.class),
+                resultSet.getObject("output_tokens", Integer.class),
                 resultSet.getString("model_id"),
                 resultSet.getObject("latency_ms", Integer.class),
                 readSuggestions(resultSet.getString("follow_up_suggestions")),
@@ -32,9 +41,11 @@ public class MessageRepository {
 
     public void insert(AssistantMessage message) {
         String sql = """
-                insert into qa_message(message_id, conversation_id, role, content, status, model_id,
-                                       latency_ms, follow_up_suggestions, created_at)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                insert into qa_message(message_id, conversation_id, role, content, status,
+                                       answer_mode, gate_score, gate_reason, decided_by,
+                                       input_tokens, output_tokens, model_id, latency_ms,
+                                       follow_up_suggestions, created_at)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         jdbcTemplate.update(sql,
                 message.messageId(),
@@ -42,6 +53,12 @@ public class MessageRepository {
                 message.role(),
                 message.content(),
                 message.status(),
+                message.answerMode(),
+                message.gateScore(),
+                message.gateReason(),
+                message.decidedBy(),
+                message.inputTokens(),
+                message.outputTokens(),
                 message.modelId(),
                 message.latencyMs(),
                 writeSuggestions(message.followUpSuggestions()),
@@ -50,7 +67,8 @@ public class MessageRepository {
 
     public List<AssistantMessage> findByConversationId(String conversationId) {
         String sql = """
-                select message_id, conversation_id, role, content, status, model_id, latency_ms,
+                select message_id, conversation_id, role, content, status, answer_mode, gate_score,
+                       gate_reason, decided_by, input_tokens, output_tokens, model_id, latency_ms,
                        follow_up_suggestions, created_at
                 from qa_message
                 where conversation_id = ? and deleted_at is null
@@ -96,5 +114,10 @@ public class MessageRepository {
         return Arrays.stream(value.split("\n"))
                 .filter(StringUtils::hasText)
                 .toList();
+    }
+
+    private static Double gateScore(ResultSet resultSet) throws SQLException {
+        BigDecimal value = resultSet.getBigDecimal("gate_score");
+        return value == null ? null : value.doubleValue();
     }
 }

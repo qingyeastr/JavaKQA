@@ -9,7 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.qingyun.userportal.api.assistant.AssistantChatResponse;
+import com.qingyun.userportal.api.assistant.AssistantCitationResponse;
+import com.qingyun.userportal.api.assistant.AssistantConversationMessagesResponse;
 import com.qingyun.userportal.api.assistant.AssistantConversationSummaryResponse;
+import com.qingyun.userportal.api.assistant.AssistantMessageResponse;
 import com.qingyun.userportal.api.assistant.AssistantRuntimeConfigResponse;
 import com.qingyun.userportal.service.AssistantGatewayService;
 import com.qingyun.userportal.web.PortalSessionConstants;
@@ -47,7 +50,7 @@ class AssistantProxyApiTests {
     void shouldRequireLoginForAssistantProxyApi() throws Exception {
         mockMvc.perform(get("/api/assistant/conversations"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/login"));
+                .andExpect(redirectedUrl("/ui/login"));
     }
 
     @Test
@@ -56,7 +59,7 @@ class AssistantProxyApiTests {
                 .thenReturn(List.of(new AssistantConversationSummaryResponse(
                         "conversation-1",
                         "Spring Boot 自动配置",
-                        "占位答案已返回",
+                        "回答已生成",
                         "ACTIVE",
                         LocalDateTime.now(),
                         LocalDateTime.now())));
@@ -74,11 +77,19 @@ class AssistantProxyApiTests {
                         "conversation-1",
                         "user-message-1",
                         "assistant-message-1",
-                        "PENDING_IMPLEMENTATION",
-                        "这是第一版占位答案。",
+                        "grounded",
+                        "SUCCESS",
+                        "这是基于文档的回答 [1]。",
+                        List.of(new AssistantCitationResponse(
+                                1, 1001L, 9001L, "Spring Boot Reference", "Auto-configuration",
+                                "片段内容", "https://docs.spring.io/spring-boot/reference/", 0.93)),
                         List.of(),
-                        List.of("继续追问：AutoConfiguration.imports 是如何被加载的？"),
-                        LocalDateTime.now()));
+                        new AssistantChatResponse.Gate(0.93, 0.78, 0.45, "threshold", "ABOVE_HIGH"),
+                        new AssistantChatResponse.Usage(100, 20),
+                        "deepseek-flash",
+                        new AssistantChatResponse.Latency(12, 3, 500, 515),
+                        LocalDateTime.now(),
+                        null));
 
         mockMvc.perform(post("/api/assistant/chat")
                 .session(authenticatedSession())
@@ -91,8 +102,42 @@ class AssistantProxyApiTests {
                         """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conversationId").value("conversation-1"))
-                .andExpect(jsonPath("$.status").value("PENDING_IMPLEMENTATION"))
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.answerMode").value("grounded"))
+                .andExpect(jsonPath("$.citations[0].index").value(1))
+                .andExpect(jsonPath("$.gate.reason").value("ABOVE_HIGH"))
+                .andExpect(jsonPath("$.usage.inputTokens").value(100))
+                .andExpect(jsonPath("$.modelId").value("deepseek-flash"))
+                .andExpect(jsonPath("$.latency.totalMs").value(515))
                 .andExpect(jsonPath("$.runtimeConfig").doesNotExist());
+    }
+
+    @Test
+    void shouldReturnMessageAnswerModeAndCitationIndexThroughProxy() throws Exception {
+        when(assistantGatewayService.conversationMessages(any(PortalUserSession.class), any()))
+                .thenReturn(new AssistantConversationMessagesResponse(
+                        "conversation-1",
+                        "Spring Boot 自动配置",
+                        "ACTIVE",
+                        List.of(new AssistantMessageResponse(
+                                "assistant-message-1",
+                                "assistant",
+                                "这是基于文档的回答 [1]。",
+                                "SUCCESS",
+                                "grounded",
+                                "deepseek-flash",
+                                515,
+                                List.of(),
+                                List.of(new AssistantCitationResponse(
+                                        1, 1001L, 9001L, "Spring Boot Reference", "Auto-configuration",
+                                        "片段内容", "https://docs.spring.io/spring-boot/reference/", 0.93)),
+                                LocalDateTime.now()))));
+
+        mockMvc.perform(get("/api/assistant/conversations/conversation-1/messages")
+                        .session(authenticatedSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages[0].answerMode").value("grounded"))
+                .andExpect(jsonPath("$.messages[0].citations[0].index").value(1));
     }
 
     @Test
